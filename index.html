@@ -60,7 +60,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v49 · мінімум карток (ціль 2, макс 4), дрібні одним платежем, 0 недоплат</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v50 · дефіцит на кількох великих (не розмазаний), мінімум карток, дрібні одним платежем</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -223,38 +223,12 @@ async function runDistribution(){
 
   setStatus('<span class="spin"></span>Рахую розподіл…');
 
-  // 1) КОНЦЕНТРАЦІЯ ЗАЛИШКУ / ДЕФІЦИТУ на НЕБАГАТЬОХ великих (симетрично):
-  //    • якщо грошей БІЛЬШЕ за потреби — надлишок резервуємо на найбільших ПАРТНЕРАХ
-  //      (залишок сяде на них, дрібні спорожняться повністю);
-  //    • якщо грошей МЕНШЕ — дефіцит резервуємо на найбільших МЕНЕДЖЕРАХ (недоплата
-  //      сяде на кількох великих, а всі дрібні менеджери отримають повну суму).
-  //    Зарезервоване повертаємо в кінці, тож воно й показується як залишок/недоплата.
-  const reserved     = new Array(nP).fill(0); // надлишок, зарезервований на партнерах
+  const reserved     = new Array(nP).fill(0); // надлишок/застрягле, зарезервоване на партнерах
   const reservedNeed = new Array(N).fill(0);  // дефіцит, зарезервований на менеджерах
-  {
-    const totalNeed  = managerNeeds.reduce((a,b)=>a+b, 0);
-    const totalMoney = partnerBalances.reduce((a,b)=>a+b, 0);
-    if(totalMoney >= totalNeed){
-      let surplus = totalMoney - totalNeed;
-      const bigFirst = [...Array(nP).keys()].filter(i => !ruleFor(i)).sort((a,b)=>partnerBalances[b]-partnerBalances[a]);
-      for(const i of bigFirst){
-        if(surplus < 1) break;
-        const r = Math.min(surplus, partnerBalances[i]);
-        reserved[i] = r; partnerBalances[i] -= r; surplus -= r;
-      }
-    } else {
-      let deficit = totalNeed - totalMoney;
-      const bigMgr = [...Array(N).keys()].sort((a,b)=>managerNeeds[b]-managerNeeds[a]);
-      for(const j of bigMgr){
-        if(deficit < 1) break;
-        const r = Math.min(deficit, managerNeeds[j]);
-        reservedNeed[j] = r; managerNeeds[j] -= r; deficit -= r;
-      }
-    }
-  }
 
-  // 2) ПРАВИЛА (Шашенко, Шульга): усю суму ЦІЛКОМ на одну карту (Шульга — лише монобанк).
-  //    Best-fit: найменша дозволена карта, що вміщує всю суму; інакше найбільша.
+  // 1) ПРАВИЛА (Шашенко, Шульга) — ПЕРШИМИ: усю суму ЦІЛКОМ на одну карту (Шульга — лише монобанк).
+  //    Best-fit: найменша дозволена карта, що вміщує всю суму; інакше найбільша. Робимо до резерву,
+  //    щоб знати, скільки правило-партнер ФІЗИЧНО може розкласти (а скільки застрягне).
   for(let i=0;i<nP;i++){
     if(!ruleFor(i)) continue;
     const cap = personalCap(i);
@@ -267,6 +241,41 @@ async function runDistribution(){
                            : allow.reduce((m,x)=> managerNeeds[x] > managerNeeds[m] ? x : m, allow[0]);
       const pay = Math.min(partnerBalances[i], managerNeeds[j]);
       matrix[i][j] += pay; managerNeeds[j] -= pay; partnerBalances[i] -= pay; used[i].add(j);
+    }
+  }
+
+  // 2) ЗАСТРЯГЛІ гроші правило-партнерів (Шульга має 1 монобанк-карту, а суму більшу за неї —
+  //    решту ФІЗИЧНО нікуди покласти). Відкладаємо їх як залишок цього партнера й ПРИБИРАЄМО
+  //    з пулу, щоб вони НЕ розмазались недоплатою по дрібних менеджерах, а стали частиною
+  //    сконцентрованого дефіциту на кількох найбільших.
+  for(let i=0;i<nP;i++){
+    if(ruleFor(i) && partnerBalances[i] > 0.5){ reserved[i] += partnerBalances[i]; partnerBalances[i] = 0; }
+  }
+
+  // 3) КОНЦЕНТРАЦІЯ ЗАЛИШКУ / ДЕФІЦИТУ на НЕБАГАТЬОХ великих (симетрично):
+  //    • якщо грошей БІЛЬШЕ за потреби — надлишок резервуємо на найбільших ПАРТНЕРАХ;
+  //    • якщо грошей МЕНШЕ (з урахуванням застряглих) — дефіцит резервуємо на найбільших
+  //      МЕНЕДЖЕРАХ (недоплата сяде на кількох великих, а всі дрібні отримають повну суму).
+  //    Зарезервоване повертаємо в кінці, тож воно й показується як залишок/недоплата.
+  {
+    const totalNeed  = managerNeeds.reduce((a,b)=>a+b, 0);
+    const totalMoney = partnerBalances.reduce((a,b)=>a+b, 0);
+    if(totalMoney >= totalNeed){
+      let surplus = totalMoney - totalNeed;
+      const bigFirst = [...Array(nP).keys()].filter(i => !ruleFor(i)).sort((a,b)=>partnerBalances[b]-partnerBalances[a]);
+      for(const i of bigFirst){
+        if(surplus < 1) break;
+        const r = Math.min(surplus, partnerBalances[i]);
+        reserved[i] += r; partnerBalances[i] -= r; surplus -= r;
+      }
+    } else {
+      let deficit = totalNeed - totalMoney;
+      const bigMgr = [...Array(N).keys()].sort((a,b)=>managerNeeds[b]-managerNeeds[a]);
+      for(const j of bigMgr){
+        if(deficit < 1) break;
+        const r = Math.min(deficit, managerNeeds[j]);
+        reservedNeed[j] = r; managerNeeds[j] -= r; deficit -= r;
+      }
     }
   }
 
