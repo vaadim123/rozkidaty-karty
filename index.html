@@ -41,9 +41,11 @@
   button:hover{background:var(--accent-press)}
   button:active{transform:translateY(1px)}
   button:disabled{opacity:.55; cursor:not-allowed}
-  .steps{margin-top:22px; display:flex; flex-direction:column; gap:10px}
-  .steps button{margin-top:0}
-  .steps .lbl{font-size:12px; color:var(--muted); margin:6px 0 -4px}
+  .steps{margin-top:22px; display:flex; flex-direction:column; gap:8px}
+  .steps button{margin-top:2px}
+  .steps .lbl{font-size:13px; color:var(--accent); font-weight:600; margin:14px 0 0}
+  .steps .lbl:first-child{margin-top:0}
+  .steps .hint{font-size:12px; color:var(--muted); margin:0}
   .status{margin-top:18px; font-size:14px; min-height:20px; line-height:1.5}
   .status.ok{color:var(--ok)} .status.err{color:var(--err)}
   .grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px}
@@ -72,13 +74,15 @@
     <label for="client">Google OAuth Client ID</label>
     <input id="client" placeholder="1234567890-xxxx.apps.googleusercontent.com">
 
-    <label for="url">Посилання на таблицю</label>
-    <input id="url" placeholder="https://docs.google.com/spreadsheets/d/...">
-
     <div class="steps">
-      <div class="lbl">Крок 1</div>
+      <div class="lbl">Крок 1 · Винести оплати</div>
+      <div class="hint">Посилання на таблицю — вводь щоразу своє:</div>
+      <input id="url_export" placeholder="https://docs.google.com/spreadsheets/d/...">
       <button id="run_export">Винести оплати</button>
-      <div class="lbl">Крок 2</div>
+
+      <div class="lbl">Крок 2 · Розкидати суми по картах</div>
+      <div class="hint">Посилання на таблицю (закріплене):</div>
+      <input id="url" placeholder="https://docs.google.com/spreadsheets/d/...">
       <button id="run_dist">Розкидати суми по картах</button>
     </div>
 
@@ -117,7 +121,7 @@ const CARD_RULES = [
 ];
 
 const $ = id => document.getElementById(id);
-const clientEl = $("client"), urlEl = $("url"), status = $("status");
+const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const btnExport = $("run_export"), btnDist = $("run_dist");
 const allBtns = [btnExport, btnDist];
 const setBusy = b => allBtns.forEach(x => x.disabled = b);
@@ -147,9 +151,10 @@ async function api(method, path, body){
 function setStatus(text, cls){status.className = "status" + (cls ? " "+cls : ""); status.innerHTML = text;}
 
 // Спільний вхід через Google (один OAuth Client ID на всі задачі) → запускає обрану задачу.
-function runTask(taskFn){
+// Кожен крок має СВОЄ поле посилання (urlInput): крок 1 — пусте щоразу, крок 2 — закріплене.
+function runTask(taskFn, urlInput){
   const cid = clientEl.value.trim();
-  const url = urlEl.value.trim();
+  const url = urlInput.value.trim();
   const m = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
   if(!cid){ setStatus("❌ Встав Google OAuth Client ID (див. «Як налаштувати»).","err"); return; }
   if(!m){ setStatus("❌ Невірне посилання на таблицю.","err"); return; }
@@ -175,8 +180,8 @@ function runTask(taskFn){
   tokenClient.requestAccessToken(hint ? {prompt: "", hint} : {prompt: ""});
 }
 
-btnExport.onclick = () => runTask(exportPayments);
-btnDist.onclick   = () => runTask(runDistribution);
+btnExport.onclick = () => runTask(exportPayments, urlExportEl);
+btnDist.onclick   = () => runTask(runDistribution, urlEl);
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ (каркас; логіку додамо пізніше за твоєю задачею).
 async function exportPayments(){
