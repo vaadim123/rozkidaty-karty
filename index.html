@@ -41,6 +41,9 @@
   button:hover{background:var(--accent-press)}
   button:active{transform:translateY(1px)}
   button:disabled{opacity:.55; cursor:not-allowed}
+  .steps{margin-top:22px; display:flex; flex-direction:column; gap:10px}
+  .steps button{margin-top:0}
+  .steps .lbl{font-size:12px; color:var(--muted); margin:6px 0 -4px}
   .status{margin-top:18px; font-size:14px; min-height:20px; line-height:1.5}
   .status.ok{color:var(--ok)} .status.err{color:var(--err)}
   .grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px}
@@ -72,7 +75,12 @@
     <label for="url">Посилання на таблицю</label>
     <input id="url" placeholder="https://docs.google.com/spreadsheets/d/...">
 
-    <button id="run">Увійти через Google і запустити поділ</button>
+    <div class="steps">
+      <div class="lbl">Крок 1</div>
+      <button id="run_export">Винести оплати</button>
+      <div class="lbl">Крок 2</div>
+      <button id="run_dist">Розкидати суми по картах</button>
+    </div>
 
     <div id="status" class="status"></div>
 
@@ -109,7 +117,10 @@ const CARD_RULES = [
 ];
 
 const $ = id => document.getElementById(id);
-const clientEl = $("client"), urlEl = $("url"), btn = $("run"), status = $("status");
+const clientEl = $("client"), urlEl = $("url"), status = $("status");
+const btnExport = $("run_export"), btnDist = $("run_dist");
+const allBtns = [btnExport, btnDist];
+const setBusy = b => allBtns.forEach(x => x.disabled = b);
 
 clientEl.value = localStorage.getItem("gclient") || DEFAULT_CLIENT;
 urlEl.value = localStorage.getItem("gurl") || DEFAULT_URL;
@@ -135,14 +146,15 @@ async function api(method, path, body){
 
 function setStatus(text, cls){status.className = "status" + (cls ? " "+cls : ""); status.innerHTML = text;}
 
-btn.onclick = () => {
+// Спільний вхід через Google (один OAuth Client ID на всі задачі) → запускає обрану задачу.
+function runTask(taskFn){
   const cid = clientEl.value.trim();
   const url = urlEl.value.trim();
   const m = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
   if(!cid){ setStatus("❌ Встав Google OAuth Client ID (див. «Як налаштувати»).","err"); return; }
   if(!m){ setStatus("❌ Невірне посилання на таблицю.","err"); return; }
   SID = m[1];
-  btn.disabled = true;
+  setBusy(true);
   setStatus('<span class="spin"></span>Вхід через Google…');
 
   if(!tokenClient){
@@ -150,18 +162,26 @@ btn.onclick = () => {
   }
   tokenClient.callback = (resp) => {
     if(resp.error || !resp.access_token){
-      setStatus("❌ Вхід не вдався: " + (resp.error || "немає токена"),"err"); btn.disabled=false; return;
+      setStatus("❌ Вхід не вдався: " + (resp.error || "немає токена"),"err"); setBusy(false); return;
     }
     accessToken = resp.access_token;
     // запамʼятовуємо акаунт, щоб наступного разу не питати вибір
     fetch("https://www.googleapis.com/oauth2/v3/userinfo",{headers:{Authorization:"Bearer "+accessToken}})
       .then(r => r.ok ? r.json() : null).then(u => { if(u && u.email) localStorage.setItem("gmail", u.email); }).catch(()=>{});
-    runDistribution().catch(e => { setStatus("❌ Помилка: " + e.message,"err"); }).finally(() => { btn.disabled=false; });
+    taskFn().catch(e => { setStatus("❌ Помилка: " + e.message,"err"); }).finally(() => { setBusy(false); });
   };
   // prompt:"" → показує вікно тільки якщо це справді потрібно; hint → одразу твій акаунт без вибору
   const hint = localStorage.getItem("gmail");
   tokenClient.requestAccessToken(hint ? {prompt: "", hint} : {prompt: ""});
-};
+}
+
+btnExport.onclick = () => runTask(exportPayments);
+btnDist.onclick   = () => runTask(runDistribution);
+
+// КРОК 1 — ВИНЕСТИ ОПЛАТИ (каркас; логіку додамо пізніше за твоєю задачею).
+async function exportPayments(){
+  setStatus("🛠️ Крок «Винести оплати» ще не налаштований — логіку додамо згодом.", "ok");
+}
 
 async function runDistribution(){
   setStatus('<span class="spin"></span>Читаю дані з таблиці…');
