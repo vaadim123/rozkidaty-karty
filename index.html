@@ -65,7 +65,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v55 · крок 1 без сортування (як є, вирівняно по рядках)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v56 · крок 1 як є + стійкий вхід; безпечніші записи (рев’ю)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -131,10 +131,9 @@ urlEl.value = localStorage.getItem("gurl") || DEFAULT_URL;
 clientEl.oninput = () => localStorage.setItem("gclient", clientEl.value.trim());
 urlEl.oninput = () => localStorage.setItem("gurl", urlEl.value.trim());
 
-let tokenClient = null, accessToken = null, SID = null;
+let tokenClient = null, tokenCid = null, accessToken = null, SID = null;
 
 function colLetter(n){let s="";while(n>0){let r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s;}
-function tryFloat(x){const c=String(x??"").replace(/ /g,"").replace(/\s/g,"").trim();const n=Number(c);return isNaN(n)?0:n;}
 function q(range){return `'${SHEET}'!${range}`;}
 function pad2(n){return String(n).padStart(2,"0");}
 function nowStr(){const d=new Date();return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;}
@@ -167,26 +166,38 @@ function runTask(taskFn, urlInput){
   const m = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
   if(!cid){ setStatus("❌ Встав Google OAuth Client ID (див. «Як налаштувати»).","err"); return; }
   if(!m){ setStatus("❌ Невірне посилання на таблицю.","err"); return; }
+  if(typeof google === "undefined" || !(google.accounts && google.accounts.oauth2)){
+    setStatus("❌ Google ще вантажиться — спробуй ще раз за мить.","err"); return;
+  }
   SID = m[1];
   setBusy(true);
   setStatus('<span class="spin"></span>Вхід через Google…');
-
-  if(!tokenClient){
-    tokenClient = google.accounts.oauth2.initTokenClient({client_id: cid, scope: SCOPE, callback: () => {}});
-  }
-  tokenClient.callback = (resp) => {
-    if(resp.error || !resp.access_token){
-      setStatus("❌ Вхід не вдався: " + (resp.error || "немає токена"),"err"); setBusy(false); return;
+  try {
+    // перестворюємо токен-клієнта, якщо Client ID змінився (інакше береться старий)
+    if(!tokenClient || tokenCid !== cid){
+      tokenClient = google.accounts.oauth2.initTokenClient({client_id: cid, scope: SCOPE, callback: () => {}});
+      tokenCid = cid;
     }
-    accessToken = resp.access_token;
-    // запамʼятовуємо акаунт, щоб наступного разу не питати вибір
-    fetch("https://www.googleapis.com/oauth2/v3/userinfo",{headers:{Authorization:"Bearer "+accessToken}})
-      .then(r => r.ok ? r.json() : null).then(u => { if(u && u.email) localStorage.setItem("gmail", u.email); }).catch(()=>{});
-    taskFn().catch(e => { setStatus("❌ Помилка: " + e.message,"err"); }).finally(() => { setBusy(false); });
-  };
-  // prompt:"" → показує вікно тільки якщо це справді потрібно; hint → одразу твій акаунт без вибору
-  const hint = localStorage.getItem("gmail");
-  tokenClient.requestAccessToken(hint ? {prompt: "", hint} : {prompt: ""});
+    tokenClient.callback = (resp) => {
+      if(resp.error || !resp.access_token){
+        setStatus("❌ Вхід не вдався: " + (resp.error || "немає токена"),"err"); setBusy(false); return;
+      }
+      accessToken = resp.access_token;
+      // запамʼятовуємо акаунт, щоб наступного разу не питати вибір
+      fetch("https://www.googleapis.com/oauth2/v3/userinfo",{headers:{Authorization:"Bearer "+accessToken}})
+        .then(r => r.ok ? r.json() : null).then(u => { if(u && u.email) localStorage.setItem("gmail", u.email); }).catch(()=>{});
+      taskFn().catch(e => { setStatus("❌ Помилка: " + e.message,"err"); }).finally(() => { setBusy(false); });
+    };
+    // закрили/скасували вікно входу → не лишаємо кнопки заблокованими
+    tokenClient.error_callback = (err) => {
+      setStatus("❌ Вхід скасовано або не вдався" + (err && err.type ? " ("+err.type+")" : "") + ".","err"); setBusy(false);
+    };
+    // prompt:"" → показує вікно тільки якщо це справді потрібно; hint → одразу твій акаунт без вибору
+    const hint = localStorage.getItem("gmail");
+    tokenClient.requestAccessToken(hint ? {prompt: "", hint} : {prompt: ""});
+  } catch(e){
+    setStatus("❌ Помилка входу: " + e.message,"err"); setBusy(false);
+  }
 }
 
 btnExport.onclick = () => runTask(exportPayments, urlExportEl);
@@ -209,6 +220,7 @@ async function exportPayments(){
   const enc = encodeURIComponent;
   const qS = (title, a1) => "'" + String(title).replace(/'/g,"''") + "'!" + a1;
   const hasLetter = s => /[A-Za-zА-Яа-яЁёЇїІіЄєҐґ]/.test(String(s));
+  const isErr = s => /^#(N\/A|REF|VALUE|DIV\/0|NAME\?|NULL|NUM|ERROR|GETTING_DATA)/i.test(String(s).trim()); // клітинки-помилки, не назви
   const gidOf = u => { const m = String(u||"").match(/[?#&]gid=(\d+)/); return m ? parseInt(m[1],10) : null; };
 
   // 1) ДЖЕРЕЛО (фіксоване — «Бот для зп», лист Data): A — назва клієнта, R — сума до оплати
@@ -228,12 +240,13 @@ async function exportPayments(){
   //   щоб вирівнювання збіглося. Службові рядки (A без літер) і нечислові суми лишаємо порожніми.
   //   Паралельно збираємо чистий список pairs (назва + сума>0) для кроку 2.
   const rowsN = Math.max(Acol.length, Rcol.length);
+  const isName = a => a != null && hasLetter(String(a)) && !isErr(a);
   let lastIdx = 5;
-  for(let i = 5; i < rowsN; i++){ const a = Acol[i]; if(a != null && hasLetter(String(a))) lastIdx = i; }
+  for(let i = 5; i < rowsN; i++){ if(isName(Acol[i])) lastIdx = i; }
   const rowNames = [], rowAmts = [], pairs = [];
   for(let i = 5; i <= lastIdx; i++){          // i=5 → рядок 6
     const a = (Acol[i] == null ? "" : String(Acol[i]).trim());
-    const nm = hasLetter(a) ? a : "";
+    const nm = isName(a) ? a : "";
     const rv = Rcol[i];
     const am = (nm && typeof rv === "number" && isFinite(rv)) ? Math.round(rv) : "";
     rowNames.push([nm]); rowAmts.push([am]);
@@ -252,7 +265,7 @@ async function exportPayments(){
   const colCount = tgt.properties.gridProperties.columnCount;
 
   // знаходимо останній зайнятий стовпець (за рядками 1–3)
-  const head = await apiX(PAY_TARGET_SID, "GET", `/values:batchGet?ranges=${enc(qS(tTitle,"1:3"))}`);
+  const head = await apiX(PAY_TARGET_SID, "GET", `/values:batchGet?ranges=${enc(qS(tTitle,"1:400"))}`);
   let lastCol = 0;
   for(const row of (head.valueRanges[0].values || [])) lastCol = Math.max(lastCol, row.length);
   const nameCol = lastCol + 1, amtCol = lastCol + 2;
@@ -284,9 +297,10 @@ async function exportPayments(){
   //   ЛИСТ КРОКУ 2 — з посилання, яке ввели в поле (SID + gid), воно різне щоразу.
   setStatus('<span class="spin"></span>Крок 2: сортую за сумою й чищу…');
   const s2gid = gidOf(urlExportEl.value);
+  if(s2gid == null) throw new Error("У посиланні немає gid листа — додай ?gid=… (або #gid=…), щоб не перезаписати не той лист.");
   const s2Meta = await apiX(SID, "GET", "?fields=sheets.properties(sheetId,title,index)");
-  let s2 = (s2gid != null) ? s2Meta.sheets.find(s => s.properties.sheetId === s2gid) : null;
-  if(!s2) s2 = s2Meta.sheets.find(s => s.properties.index === 0) || s2Meta.sheets[0];
+  const s2 = s2Meta.sheets.find(s => s.properties.sheetId === s2gid);
+  if(!s2) throw new Error("У цій таблиці немає листа з gid=" + s2gid + ".");
   const s2Title = s2.properties.title;
   pairs.sort((a,b) => a[1] - b[1]);                 // від меншої суми до більшої (крок 2 сортує)
   const k = pairs.length, lastR2 = 1 + k;
@@ -309,7 +323,7 @@ async function exportPayments(){
   const catVals = (cat.valueRanges[0].values || []);
   await apiX(SID, "POST", "/values:batchClear", {ranges:[qS(s2Title,"D1:F20")]});
   if(catVals.length){
-    await apiX(SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data:[
+    await apiX(SID, "POST", "/values:batchUpdate", {valueInputOption:"RAW", data:[  // дослівна копія, без переінтерпретації
       {range: qS(s2Title, "D1:F20"), values: catVals}
     ]});
   }
@@ -436,7 +450,7 @@ async function runDistribution(){
     }
   }
 
-  // 3) ОСНОВНЕ ЗАПОВНЕННЯ — партнер-орієнтоване (великі партнери першими, великі шматки
+  // 4) ОСНОВНЕ ЗАПОВНЕННЯ — партнер-орієнтоване (великі партнери першими, великі шматки
   //    на великі картки, ≤4 карти). Гарантія добиває дрібні хвости. Так виходить якнайменше
   //    карт на партнера (на реальних даних: макс 4, 0 партнерів понад 4), покриття ~повне,
   //    надлишок сконцентрований на одному найбільшому партнері.
@@ -518,7 +532,7 @@ async function runDistribution(){
     }
   }
 
-  // 4) РОЗУМНА ОПТИМІЗАЦІЯ (simulated annealing) — не тупий алгоритм, а ПОШУК: тисячі
+  // 5) РОЗУМНА ОПТИМІЗАЦІЯ (simulated annealing) — не тупий алгоритм, а ПОШУК: тисячі
   //    прямокутних обмінів, що ЗБЕРІГАЮТЬ усі суми (кожен менеджер — рівно потреба, кожен
   //    партнер — рівно свою суму), і покращують розклад: прибирають платежі <20 і зайві
   //    картки понад 4. Саме так виходить якісно, як роблять вручну. Триває ~15 сек.
