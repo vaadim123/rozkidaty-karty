@@ -65,7 +65,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v54 · «Винести оплати»: кроки 1–3 (оплати + фоп/крипта)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v55 · крок 1 без сортування (як є, вирівняно по рядках)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -224,17 +224,23 @@ async function exportPayments(){
   const Acol = (got.valueRanges[0].values || []).map(r => r[0]);
   const Rcol = (got.valueRanges[1].values || []).map(r => r[0]);
 
-  // список з 6-го рядка: беремо рядки, де в A є реальна назва (є літери); суму — число або порожньо
-  const names = [], amts = [];
+  // З 6-го рядка. КРОК 1 — ЯК Є (без сортування/ущільнення): зберігаємо ПОЗИЦІЇ рядків джерела,
+  //   щоб вирівнювання збіглося. Службові рядки (A без літер) і нечислові суми лишаємо порожніми.
+  //   Паралельно збираємо чистий список pairs (назва + сума>0) для кроку 2.
   const rowsN = Math.max(Acol.length, Rcol.length);
-  for(let i = 5; i < rowsN; i++){            // i=5 → рядок 6
+  let lastIdx = 5;
+  for(let i = 5; i < rowsN; i++){ const a = Acol[i]; if(a != null && hasLetter(String(a))) lastIdx = i; }
+  const rowNames = [], rowAmts = [], pairs = [];
+  for(let i = 5; i <= lastIdx; i++){          // i=5 → рядок 6
     const a = (Acol[i] == null ? "" : String(Acol[i]).trim());
-    if(!a || !hasLetter(a)) continue;        // пропускаємо порожні та службові (RepID-числа)
+    const nm = hasLetter(a) ? a : "";
     const rv = Rcol[i];
-    const num = (typeof rv === "number" && isFinite(rv)) ? Math.round(rv) : "";
-    names.push([a]); amts.push([num]);
+    const am = (nm && typeof rv === "number" && isFinite(rv)) ? Math.round(rv) : "";
+    rowNames.push([nm]); rowAmts.push([am]);
+    if(nm && typeof am === "number" && am > 0) pairs.push([nm, am]);
   }
-  if(!names.length){ setStatus("❌ У джерелі не знайшов клієнтів (A — назва, R — сума, з 6-го рядка).","err"); return; }
+  const cnt1 = rowNames.reduce((s,r) => s + (r[0] ? 1 : 0), 0);
+  if(!cnt1){ setStatus("❌ У джерелі не знайшов клієнтів (A — назва, R — сума, з 6-го рядка).","err"); return; }
 
   // 2) ЦІЛЬ: лист «Клієнти КЦ (партнери)»
   setStatus('<span class="spin"></span>Готую цільову таблицю…');
@@ -259,7 +265,7 @@ async function exportPayments(){
 
   // 3) ЗАПИС: назви + суми з 6-го рядка; зверху дата й формула суми
   const nameL = colLetter(nameCol), amtL = colLetter(amtCol);
-  const lastRow = 5 + names.length;
+  const lastRow = 5 + rowNames.length;
   const d = new Date();
   const dateStr = `${pad2(d.getDate())}.${pad2(d.getMonth()+1)}.${d.getFullYear()}`;
   const sumF = `=SUM(${amtL}6:${amtL}${lastRow})`;
@@ -268,8 +274,8 @@ async function exportPayments(){
   await apiX(PAY_TARGET_SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data:[
     {range: qS(tTitle, `${amtL}1`),                       values: [[dateStr]]},
     {range: qS(tTitle, `${amtL}2`),                       values: [[sumF]]},
-    {range: qS(tTitle, `${nameL}6:${nameL}${lastRow}`),   values: names},
-    {range: qS(tTitle, `${amtL}6:${amtL}${lastRow}`),     values: amts},
+    {range: qS(tTitle, `${nameL}6:${nameL}${lastRow}`),   values: rowNames},
+    {range: qS(tTitle, `${amtL}6:${amtL}${lastRow}`),     values: rowAmts},
   ]});
 
   // ── КРОК 2 (автоматично): чистий відсортований список оплат на листі gid=494044923 ──
@@ -282,9 +288,7 @@ async function exportPayments(){
   let s2 = (s2gid != null) ? s2Meta.sheets.find(s => s.properties.sheetId === s2gid) : null;
   if(!s2) s2 = s2Meta.sheets.find(s => s.properties.index === 0) || s2Meta.sheets[0];
   const s2Title = s2.properties.title;
-  const pairs = [];
-  for(let i=0;i<names.length;i++){ const v = amts[i][0]; if(typeof v === "number" && v > 0) pairs.push([names[i][0], v]); }
-  pairs.sort((a,b) => a[1] - b[1]);                 // від меншої суми до більшої
+  pairs.sort((a,b) => a[1] - b[1]);                 // від меншої суми до більшої (крок 2 сортує)
   const k = pairs.length, lastR2 = 1 + k;
   await apiX(SID, "POST", "/values:batchClear", {ranges:[qS(s2Title,"A:B")]});
   const data2 = [{range: qS(s2Title, "B1"), values: [[`=SUM(B2:B${Math.max(lastR2,2)})`]]}];
@@ -311,7 +315,7 @@ async function exportPayments(){
   }
 
   const total = pairs.reduce((s,p) => s + p[1], 0);
-  setStatus(`✅ Готово. Крок 1: ${names.length} клієнтів у «${tTitle}» (${nameL}/${amtL}, дата ${dateStr}). `
+  setStatus(`✅ Готово. Крок 1: ${cnt1} клієнтів у «${tTitle}» (${nameL}/${amtL}, дата ${dateStr}). `
           + `Крок 2: ${k} оплат на «${s2Title}» (сортування, очистка нулів, сума ${total} грн). `
           + `Крок 3: списки фоп/крипта → D:F.`, "ok");
 }
