@@ -65,7 +65,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v52 · крок «Винести оплати» + поділ сум (Шульга до 2 карт)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v53 · «Винести оплати»: джерело фіксоване, крок 2 — на лист із поля</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -75,12 +75,12 @@
     <input id="client" placeholder="1234567890-xxxx.apps.googleusercontent.com">
 
     <div class="steps">
-      <div class="lbl">Крок 1 · Винести оплати</div>
-      <div class="hint">Посилання на таблицю — вводь щоразу своє:</div>
-      <input id="url_export" placeholder="https://docs.google.com/spreadsheets/d/...">
+      <div class="lbl">Винести оплати</div>
+      <div class="hint">Посилання на лист, КУДИ вивести оплати (різне щоразу). Джерело «Бот для зп» — фіксоване.</div>
+      <input id="url_export" placeholder="https://docs.google.com/spreadsheets/d/...  (?gid=...)">
       <button id="run_export">Винести оплати</button>
 
-      <div class="lbl">Крок 2 · Розкидати суми по картах</div>
+      <div class="lbl">Розкидати суми по картах</div>
       <div class="hint">Посилання на таблицю (закріплене):</div>
       <input id="url" placeholder="https://docs.google.com/spreadsheets/d/...">
       <button id="run_dist">Розкидати суми по картах</button>
@@ -198,9 +198,12 @@ btnDist.onclick   = () => runTask(runDistribution, urlEl);
 //   У ЦІЛЬОВУ таблицю (лист «Клієнти КЦ (партнери)») додає 2 нові стовпці праворуч:
 //     перший — назви клієнтів, другий — суми; список з 6-го рядка.
 //   Зверху: дата (коли зроблено) і формула =SUM(...) з підрахунком суми, що винні нам.
-const PAY_TARGET_SID = "1WER4lgVgsS4r-KuTiaai0EOJalc-WZbeYl4EoK0yi0M"; // головна таблиця
+const PAY_SOURCE_SID = "15oH9TaLn2WBwhYwB-HPIRyWLGrpmTcf3WIoA51dSo0Y"; // ДЖЕРЕЛО «Бот для зп» (фіксоване)
+const PAY_SOURCE_GID = 0;                                              // лист «Data»
+const PAY_TARGET_SID = "1WER4lgVgsS4r-KuTiaai0EOJalc-WZbeYl4EoK0yi0M"; // головна таблиця (крок 1)
 const PAY_TARGET_GID = 1106078084;                                     // лист «Клієнти КЦ (партнери)»
 const PAY_TARGET_NAME = "Клієнти КЦ (партнери)";
+// Крок 2 пише на лист із посилання, яке вводять у поле (воно різне щоразу).
 
 async function exportPayments(){
   const enc = encodeURIComponent;
@@ -208,16 +211,15 @@ async function exportPayments(){
   const hasLetter = s => /[A-Za-zА-Яа-яЁёЇїІіЄєҐґ]/.test(String(s));
   const gidOf = u => { const m = String(u||"").match(/[?#&]gid=(\d+)/); return m ? parseInt(m[1],10) : null; };
 
-  // 1) ДЖЕРЕЛО: визначаємо лист (за gid із посилання кроку 1, інакше перший)
+  // 1) ДЖЕРЕЛО (фіксоване — «Бот для зп», лист Data): A — назва клієнта, R — сума до оплати
   setStatus('<span class="spin"></span>Читаю таблицю-джерело…');
-  const srcMeta = await apiX(SID, "GET", "?fields=sheets.properties(sheetId,title,index)");
-  const srcGid = gidOf(urlExportEl.value);
-  let srcSheet = (srcGid != null) ? srcMeta.sheets.find(s => s.properties.sheetId === srcGid) : null;
+  const srcMeta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title,index)");
+  let srcSheet = srcMeta.sheets.find(s => s.properties.sheetId === PAY_SOURCE_GID);
   if(!srcSheet) srcSheet = srcMeta.sheets.find(s => s.properties.index === 0) || srcMeta.sheets[0];
   const srcTitle = srcSheet.properties.title;
 
   // читаємо A (назви) і R (суми)
-  const got = await apiX(SID, "GET",
+  const got = await apiX(PAY_SOURCE_SID, "GET",
     `/values:batchGet?ranges=${enc(qS(srcTitle,"A1:A"))}&ranges=${enc(qS(srcTitle,"R1:R"))}&valueRenderOption=UNFORMATTED_VALUE`);
   const Acol = (got.valueRanges[0].values || []).map(r => r[0]);
   const Rcol = (got.valueRanges[1].values || []).map(r => r[0]);
@@ -270,8 +272,31 @@ async function exportPayments(){
     {range: qS(tTitle, `${amtL}6:${amtL}${lastRow}`),     values: amts},
   ]});
 
-  const total = amts.reduce((s,r)=> s + (typeof r[0]==="number"? r[0]:0), 0);
-  setStatus(`✅ Винесено ${names.length} клієнтів у стовпці ${nameL}/${amtL} (лист «${tTitle}»). Дата ${dateStr}, сума ${total} грн.`, "ok");
+  // ── КРОК 2 (автоматично): чистий відсортований список оплат на листі gid=494044923 ──
+  //   беремо той самий список, лишаємо лише суми > 0, сортуємо за зростанням суми,
+  //   пишемо в A (назви) / B (суми) з 2-го рядка, а в B1 — формула =SUM(усіх чисел нижче).
+  //   ЛИСТ КРОКУ 2 — з посилання, яке ввели в поле (SID + gid), воно різне щоразу.
+  setStatus('<span class="spin"></span>Крок 2: сортую за сумою й чищу…');
+  const s2gid = gidOf(urlExportEl.value);
+  const s2Meta = await apiX(SID, "GET", "?fields=sheets.properties(sheetId,title,index)");
+  let s2 = (s2gid != null) ? s2Meta.sheets.find(s => s.properties.sheetId === s2gid) : null;
+  if(!s2) s2 = s2Meta.sheets.find(s => s.properties.index === 0) || s2Meta.sheets[0];
+  const s2Title = s2.properties.title;
+  const pairs = [];
+  for(let i=0;i<names.length;i++){ const v = amts[i][0]; if(typeof v === "number" && v > 0) pairs.push([names[i][0], v]); }
+  pairs.sort((a,b) => a[1] - b[1]);                 // від меншої суми до більшої
+  const k = pairs.length, lastR2 = 1 + k;
+  await apiX(SID, "POST", "/values:batchClear", {ranges:[qS(s2Title,"A:B")]});
+  const data2 = [{range: qS(s2Title, "B1"), values: [[`=SUM(B2:B${Math.max(lastR2,2)})`]]}];
+  if(k){
+    data2.push({range: qS(s2Title, `A2:A${lastR2}`), values: pairs.map(p => [p[0]])});
+    data2.push({range: qS(s2Title, `B2:B${lastR2}`), values: pairs.map(p => [p[1]])});
+  }
+  await apiX(SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data:data2});
+
+  const total = pairs.reduce((s,p) => s + p[1], 0);
+  setStatus(`✅ Готово. Крок 1: ${names.length} клієнтів у «${tTitle}» (${nameL}/${amtL}, дата ${dateStr}). `
+          + `Крок 2: ${k} оплат на «${s2Title}» (відсортовано, очищено нулі; сума ${total} грн).`, "ok");
 }
 
 async function runDistribution(){
