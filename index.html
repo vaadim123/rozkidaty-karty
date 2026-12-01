@@ -65,7 +65,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v51 · Шульга до 2 карт; дефіцит на кількох великих; мінімум карток</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v52 · крок «Винести оплати» + поділ сум (Шульга до 2 карт)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -147,6 +147,15 @@ async function api(method, path, body){
   if(!r.ok) throw new Error(`Sheets API ${r.status}: ${await r.text()}`);
   return r.json();
 }
+// те саме, але для ДОВІЛЬНОЇ таблиці (крок «Винести оплати» працює з двома таблицями одразу)
+async function apiX(sid, method, path, body){
+  const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sid}${path}`,{
+    method, headers:{Authorization:`Bearer ${accessToken}`,"Content-Type":"application/json"},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if(!r.ok) throw new Error(`Sheets API ${r.status}: ${await r.text()}`);
+  return r.json();
+}
 
 function setStatus(text, cls){status.className = "status" + (cls ? " "+cls : ""); status.innerHTML = text;}
 
@@ -183,9 +192,86 @@ function runTask(taskFn, urlInput){
 btnExport.onclick = () => runTask(exportPayments, urlExportEl);
 btnDist.onclick   = () => runTask(runDistribution, urlEl);
 
-// КРОК 1 — ВИНЕСТИ ОПЛАТИ (каркас; логіку додамо пізніше за твоєю задачею).
+// КРОК 1 — ВИНЕСТИ ОПЛАТИ.
+//   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
+//     колонка A — назва клієнта, колонка R — сума до оплати.
+//   У ЦІЛЬОВУ таблицю (лист «Клієнти КЦ (партнери)») додає 2 нові стовпці праворуч:
+//     перший — назви клієнтів, другий — суми; список з 6-го рядка.
+//   Зверху: дата (коли зроблено) і формула =SUM(...) з підрахунком суми, що винні нам.
+const PAY_TARGET_SID = "1WER4lgVgsS4r-KuTiaai0EOJalc-WZbeYl4EoK0yi0M"; // головна таблиця
+const PAY_TARGET_GID = 1106078084;                                     // лист «Клієнти КЦ (партнери)»
+const PAY_TARGET_NAME = "Клієнти КЦ (партнери)";
+
 async function exportPayments(){
-  setStatus("🛠️ Крок «Винести оплати» ще не налаштований — логіку додамо згодом.", "ok");
+  const enc = encodeURIComponent;
+  const qS = (title, a1) => "'" + String(title).replace(/'/g,"''") + "'!" + a1;
+  const hasLetter = s => /[A-Za-zА-Яа-яЁёЇїІіЄєҐґ]/.test(String(s));
+  const gidOf = u => { const m = String(u||"").match(/[?#&]gid=(\d+)/); return m ? parseInt(m[1],10) : null; };
+
+  // 1) ДЖЕРЕЛО: визначаємо лист (за gid із посилання кроку 1, інакше перший)
+  setStatus('<span class="spin"></span>Читаю таблицю-джерело…');
+  const srcMeta = await apiX(SID, "GET", "?fields=sheets.properties(sheetId,title,index)");
+  const srcGid = gidOf(urlExportEl.value);
+  let srcSheet = (srcGid != null) ? srcMeta.sheets.find(s => s.properties.sheetId === srcGid) : null;
+  if(!srcSheet) srcSheet = srcMeta.sheets.find(s => s.properties.index === 0) || srcMeta.sheets[0];
+  const srcTitle = srcSheet.properties.title;
+
+  // читаємо A (назви) і R (суми)
+  const got = await apiX(SID, "GET",
+    `/values:batchGet?ranges=${enc(qS(srcTitle,"A1:A"))}&ranges=${enc(qS(srcTitle,"R1:R"))}&valueRenderOption=UNFORMATTED_VALUE`);
+  const Acol = (got.valueRanges[0].values || []).map(r => r[0]);
+  const Rcol = (got.valueRanges[1].values || []).map(r => r[0]);
+
+  // список з 6-го рядка: беремо рядки, де в A є реальна назва (є літери); суму — число або порожньо
+  const names = [], amts = [];
+  const rowsN = Math.max(Acol.length, Rcol.length);
+  for(let i = 5; i < rowsN; i++){            // i=5 → рядок 6
+    const a = (Acol[i] == null ? "" : String(Acol[i]).trim());
+    if(!a || !hasLetter(a)) continue;        // пропускаємо порожні та службові (RepID-числа)
+    const rv = Rcol[i];
+    const num = (typeof rv === "number" && isFinite(rv)) ? Math.round(rv) : "";
+    names.push([a]); amts.push([num]);
+  }
+  if(!names.length){ setStatus("❌ У джерелі не знайшов клієнтів (A — назва, R — сума, з 6-го рядка).","err"); return; }
+
+  // 2) ЦІЛЬ: лист «Клієнти КЦ (партнери)»
+  setStatus('<span class="spin"></span>Готую цільову таблицю…');
+  const tgtMeta = await apiX(PAY_TARGET_SID, "GET", "?fields=sheets.properties(sheetId,title,gridProperties)");
+  let tgt = tgtMeta.sheets.find(s => s.properties.sheetId === PAY_TARGET_GID)
+         || tgtMeta.sheets.find(s => s.properties.title === PAY_TARGET_NAME);
+  if(!tgt) throw new Error(`Не знайшов лист «${PAY_TARGET_NAME}» у цільовій таблиці`);
+  const tTitle = tgt.properties.title, tId = tgt.properties.sheetId;
+  const colCount = tgt.properties.gridProperties.columnCount;
+
+  // знаходимо останній зайнятий стовпець (за рядками 1–3)
+  const head = await apiX(PAY_TARGET_SID, "GET", `/values:batchGet?ranges=${enc(qS(tTitle,"1:3"))}`);
+  let lastCol = 0;
+  for(const row of (head.valueRanges[0].values || [])) lastCol = Math.max(lastCol, row.length);
+  const nameCol = lastCol + 1, amtCol = lastCol + 2;
+
+  // якщо не вистачає стовпців у сітці — додаємо
+  if(amtCol > colCount){
+    await apiX(PAY_TARGET_SID, "POST", ":batchUpdate",
+      {requests:[{appendDimension:{sheetId:tId, dimension:"COLUMNS", length: amtCol - colCount}}]});
+  }
+
+  // 3) ЗАПИС: назви + суми з 6-го рядка; зверху дата й формула суми
+  const nameL = colLetter(nameCol), amtL = colLetter(amtCol);
+  const lastRow = 5 + names.length;
+  const d = new Date();
+  const dateStr = `${pad2(d.getDate())}.${pad2(d.getMonth()+1)}.${d.getFullYear()}`;
+  const sumF = `=SUM(${amtL}6:${amtL}${lastRow})`;
+
+  setStatus('<span class="spin"></span>Записую у цільову таблицю…');
+  await apiX(PAY_TARGET_SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data:[
+    {range: qS(tTitle, `${amtL}1`),                       values: [[dateStr]]},
+    {range: qS(tTitle, `${amtL}2`),                       values: [[sumF]]},
+    {range: qS(tTitle, `${nameL}6:${nameL}${lastRow}`),   values: names},
+    {range: qS(tTitle, `${amtL}6:${amtL}${lastRow}`),     values: amts},
+  ]});
+
+  const total = amts.reduce((s,r)=> s + (typeof r[0]==="number"? r[0]:0), 0);
+  setStatus(`✅ Винесено ${names.length} клієнтів у стовпці ${nameL}/${amtL} (лист «${tTitle}»). Дата ${dateStr}, сума ${total} грн.`, "ok");
 }
 
 async function runDistribution(){
