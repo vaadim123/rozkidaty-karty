@@ -65,7 +65,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v53 · «Винести оплати»: джерело фіксоване, крок 2 — на лист із поля</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v54 · «Винести оплати»: кроки 1–3 (оплати + фоп/крипта)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -294,9 +294,26 @@ async function exportPayments(){
   }
   await apiX(SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data:data2});
 
+  // ── КРОК 3 (автоматично): списки категорій з листа gid=1915421039 (A — фоп, C — крипта),
+  //   рядки 1–20, копіюємо на ТОЙ САМИЙ лист кроку 2, поряд: A→D, C→F (стовпці D:F).
+  setStatus('<span class="spin"></span>Крок 3: переношу списки (фоп/крипта)…');
+  const STEP3_GID = 1915421039;
+  const s3 = tgtMeta.sheets.find(s => s.properties.sheetId === STEP3_GID);
+  if(!s3) throw new Error("Не знайшов лист-джерело кроку 3 (gid 1915421039)");
+  const s3Title = s3.properties.title;
+  const cat = await apiX(PAY_TARGET_SID, "GET", `/values:batchGet?ranges=${enc(qS(s3Title,"A1:C20"))}`);
+  const catVals = (cat.valueRanges[0].values || []);
+  await apiX(SID, "POST", "/values:batchClear", {ranges:[qS(s2Title,"D1:F20")]});
+  if(catVals.length){
+    await apiX(SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data:[
+      {range: qS(s2Title, "D1:F20"), values: catVals}
+    ]});
+  }
+
   const total = pairs.reduce((s,p) => s + p[1], 0);
   setStatus(`✅ Готово. Крок 1: ${names.length} клієнтів у «${tTitle}» (${nameL}/${amtL}, дата ${dateStr}). `
-          + `Крок 2: ${k} оплат на «${s2Title}» (відсортовано, очищено нулі; сума ${total} грн).`, "ok");
+          + `Крок 2: ${k} оплат на «${s2Title}» (сортування, очистка нулів, сума ${total} грн). `
+          + `Крок 3: списки фоп/крипта → D:F.`, "ok");
 }
 
 async function runDistribution(){
