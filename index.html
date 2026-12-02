@@ -70,7 +70,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v63 · короткий звіт + червоні попередження про недоробки (нічого не пропускається)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v64 · розкидати: авто-заповнення партнерів із «Бот для зп» (без фоп/крипти) у A3+</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -532,6 +532,68 @@ async function exportPayments(){
 }
 
 async function runDistribution(){
+  let prefillN = 0, excludedN = 0;
+
+  // ── ПЕРЕДКРОК (логіку розподілу НЕ змінює): тягнемо партнерів із фіксованого «Бот для зп»,
+  //   виключаємо тих, хто на ФОП/крипту (за шаблоном gid 1915421039), і заповнюємо лист
+  //   «Розкидати карти»: очищаємо A3:C99 і D3:D200, пишемо імена → A3+, суми → B3+.
+  {
+    setStatus('<span class="spin"></span>Передкрок: тягну партнерів із «Бот для зп»…');
+    const enc = encodeURIComponent;
+    const qS = (title, a1) => "'" + String(title).replace(/'/g,"''") + "'!" + a1;
+    const hasLetter = s => /[A-Za-zА-Яа-яЁёЇїІіЄєҐґ]/.test(String(s));
+    const isErr = s => /^#(N\/A|REF|VALUE|DIV\/0|NAME\?|NULL|NUM|ERROR|GETTING_DATA)/i.test(String(s).trim());
+    const normN = v => String(v == null ? "" : v).toLowerCase().replace(/[^0-9a-zа-яёіїєґ]+/g, "");
+
+    // джерело «Бот для зп» (лист Data): A — назва, R — сума; з 6-го рядка
+    const srcMeta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title,index)");
+    const srcSheet = srcMeta.sheets.find(s => s.properties.sheetId === PAY_SOURCE_GID)
+                  || srcMeta.sheets.find(s => s.properties.index === 0) || srcMeta.sheets[0];
+    const srcTitle = srcSheet.properties.title;
+    const got = await apiX(PAY_SOURCE_SID, "GET",
+      `/values:batchGet?ranges=${enc(qS(srcTitle,"A1:A"))}&ranges=${enc(qS(srcTitle,"R1:R"))}&valueRenderOption=UNFORMATTED_VALUE`);
+    const Acol = (got.valueRanges[0].values || []).map(r => r[0]);
+    const Rcol = (got.valueRanges[1].values || []).map(r => r[0]);
+    const isName = a => a != null && hasLetter(String(a)) && !isErr(a);
+    const srcPairs = [];
+    for(let i = 5; i < Math.max(Acol.length, Rcol.length); i++){
+      const a = (Acol[i] == null ? "" : String(Acol[i]).trim()), rv = Rcol[i];
+      if(isName(a) && typeof rv === "number" && isFinite(rv) && Math.round(rv) > 0) srcPairs.push([a, Math.round(rv)]);
+    }
+
+    // шаблон ФОП/крипта (gid 1915421039 у головній таблиці): A — фоп, C — крипта → множина виключення
+    const exclude = new Set();
+    try {
+      const tmplMeta = await apiX(PAY_TARGET_SID, "GET", "?fields=sheets.properties(sheetId,title)");
+      const tmpl = tmplMeta.sheets.find(s => s.properties.sheetId === 1915421039);
+      if(tmpl){
+        const tv = await apiX(PAY_TARGET_SID, "GET", `/values:batchGet?ranges=${enc(qS(tmpl.properties.title,"A1:C20"))}`);
+        const rows = (tv.valueRanges[0].values || []);
+        for(let r = 1; r < rows.length; r++){                 // з рядка 2 (рядок 1 — заголовки)
+          const f = rows[r] && rows[r][0] != null ? String(rows[r][0]).trim() : "";
+          const c = rows[r] && rows[r][2] != null ? String(rows[r][2]).trim() : "";
+          if(f) exclude.add(normN(f));
+          if(c) exclude.add(normN(c));
+        }
+      }
+    } catch(e){ /* якщо шаблон недоступний — не виключаємо нікого, краще показати всіх */ }
+
+    // залишок = партнери без фоп/крипти, за зростанням суми
+    const distPairs = srcPairs.filter(p => !exclude.has(normN(p[0]))).sort((a,b) => a[1] - b[1]);
+    prefillN = distPairs.length; excludedN = srcPairs.length - distPairs.length;
+
+    // лист «Розкидати карти»: очищаємо A3:C99 і D3:D200, пишемо A3+ / B3+
+    await api("POST","/values:batchClear",{ranges:[q("A3:C99"), q("D3:D200")]});
+    if(distPairs.length){
+      const lastRow = Math.min(distPairs.length + 2, 99);     // A100 зайнятий логом — не виходимо за рядок 99
+      const cut = distPairs.slice(0, lastRow - 2);
+      await api("POST","/values:batchUpdate",{valueInputOption:"RAW", data:[
+        {range:q(`A3:A${lastRow}`), values: cut.map(p=>[p[0]])},
+        {range:q(`B3:B${lastRow}`), values: cut.map(p=>[p[1]])}
+      ]});
+    }
+  }
+
   setStatus('<span class="spin"></span>Читаю дані з таблиці…');
 
   // Очищення
@@ -858,7 +920,7 @@ async function runDistribution(){
   $("stats").hidden = false;
   $("log").textContent = log.join("\n");
   $("log").hidden = false;
-  setStatus(`✅ Готово! Дані записано в таблицю (${nowStr()})`, "ok");
+  setStatus(`✅ Готово! Партнерів із «Бот для зп» (без фоп/крипти): ${prefillN}${excludedN ? `, виключено фоп/крипта: ${excludedN}` : ""}. Розподіл записано (${nowStr()}).`, "ok");
 }
 </script>
 </body>
