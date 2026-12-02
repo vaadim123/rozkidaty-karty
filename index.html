@@ -65,7 +65,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v57 · «Винести оплати»: кроки 1–6 (винос фоп/крипта/Замк, суми, групи під списком)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v58 · не знайдених — червоним у шаблоні; + поле адреси й вибір дати</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -78,6 +78,10 @@
       <div class="lbl">Винести оплати</div>
       <div class="hint">Посилання на лист, КУДИ вивести оплати (різне щоразу). Джерело «Бот для зп» — фіксоване.</div>
       <input id="url_export" placeholder="https://docs.google.com/spreadsheets/d/...  (?gid=...)">
+      <div class="hint">Адреса (попередній розподіл):</div>
+      <input id="url_prelim" placeholder="https://docs.google.com/spreadsheets/d/...">
+      <div class="hint">Дата:</div>
+      <input id="pay_date" type="date">
       <button id="run_export">Винести оплати</button>
 
       <div class="lbl">Розкидати суми по картах</div>
@@ -122,14 +126,19 @@ const CARD_RULES = [
 
 const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
+const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const btnExport = $("run_export"), btnDist = $("run_dist");
 const allBtns = [btnExport, btnDist];
 const setBusy = b => allBtns.forEach(x => x.disabled = b);
 
 clientEl.value = localStorage.getItem("gclient") || DEFAULT_CLIENT;
 urlEl.value = localStorage.getItem("gurl") || DEFAULT_URL;
+urlPrelimEl.value = localStorage.getItem("gurl_prelim") || "";
+dateEl.value = localStorage.getItem("gpay_date") || new Date().toISOString().slice(0,10);
 clientEl.oninput = () => localStorage.setItem("gclient", clientEl.value.trim());
 urlEl.oninput = () => localStorage.setItem("gurl", urlEl.value.trim());
+urlPrelimEl.oninput = () => localStorage.setItem("gurl_prelim", urlPrelimEl.value.trim());
+dateEl.oninput = () => localStorage.setItem("gpay_date", dateEl.value);
 
 let tokenClient = null, tokenCid = null, accessToken = null, SID = null;
 
@@ -328,28 +337,35 @@ async function exportPayments(){
     ]});
   }
 
-  // ── КРОК 4+5 (автоматично): виносимо партнерів-категорій (фоп/крипта/Замковий) зі списку A/B
-  //   у D/E, F/G, H/I з 22-го рядка; знайдених — ВИРІЗАЄМО з A/B; не знайдених — ЧЕРВОНИМ фоном;
-  //   у рядку 21 — формули суми по кожній винесеній категорії.
+  // ── КРОКИ 4–6 (автоматично): виносимо ЗНАЙДЕНИХ партнерів-категорій (фоп/крипта/Замковий) зі
+  //   списку A/B. Кого НЕ знайшли — НЕ переносимо, а позначаємо ЧЕРВОНИМ у шаблоні вгорі (D/F).
+  //   Винос знайдених: D/E, F/G, H/I з 22-го рядка, у рядку 21 — суми; групи фоп/крипта також під A/B.
   setStatus('<span class="spin"></span>Крок 4: виношу фоп/крипта/Замковий…');
   const norm = v => String(v == null ? "" : v).toLowerCase().replace(/[^0-9a-zа-яёіїєґ]+/g, ""); // лише літери+цифри
-  const fopNames = [], cryNames = [];
+  // шаблонні записи з номерами рядків (для червоного у списку ВГОРІ): фоп у стовпці D, крипта у F
+  const fopEnt = [], cryEnt = [];
   for(let r = 1; r < catVals.length; r++){            // r=1 → рядок 2 (рядок 1 — заголовки фоп/крипта)
     const f = catVals[r] && catVals[r][0] != null ? String(catVals[r][0]).trim() : "";
     const c = catVals[r] && catVals[r][2] != null ? String(catVals[r][2]).trim() : "";
-    if(f) fopNames.push(f);
-    if(c) cryNames.push(c);
+    if(f) fopEnt.push({name:f, row:r+1});
+    if(c) cryEnt.push({name:c, row:r+1});
   }
-  const zamNames = ["В2 Замковий Дмитро ▶️▶️▶️ ♻️-"];  // окремий фіксований партнер → H/I
+  const zamEnt = [{name:"В2 Замковий Дмитро ▶️▶️▶️ ♻️-", row:null}];  // окремий фіксований партнер → H/I
   const usedIdx = new Set();
   const take = tname => { const key = norm(tname);
     for(let i = 0; i < pairs.length; i++){ if(!usedIdx.has(i) && norm(pairs[i][0]) === key){ usedIdx.add(i); return pairs[i]; } }
     return null; };
-  const buildCat = arr => arr.map(nm => { const hit = take(nm); return hit ? {name:hit[0], amt:hit[1], found:true} : {name:nm, amt:"", found:false}; });
-  const fopOut = buildCat(fopNames), cryOut = buildCat(cryNames), zamOut = buildCat(zamNames);
+  // знайдені → виносимо; не знайдені → їхні рядки у шаблоні (для червоного)
+  const split = entries => { const found = [], redRows = [];
+    for(const e of entries){ const hit = take(e.name);
+      if(hit) found.push({name:hit[0], amt:hit[1]}); else redRows.push(e.row);
+    }
+    return {found, redRows};
+  };
+  const fop = split(fopEnt), cry = split(cryEnt), zam = split(zamEnt);
   const remain = pairs.filter((_, i) => !usedIdx.has(i));   // лишок (вже відсортований за сумою)
 
-  // переписуємо A/B лише лишком (вирізаних прибрано)
+  // 4a) A/B: лишок + групи фоп/крипта (знайдені) під списком через 1 порожній рядок
   const kR = remain.length, lastRR = 1 + kR;
   await apiX(SID, "POST", "/values:batchClear", {ranges:[qS(s2Title,"A:B")]});
   const dataR = [{range: qS(s2Title,"B1"), values:[[`=SUM(B2:B${Math.max(lastRR,2)})`]]}];  // сума головного списку
@@ -357,7 +373,6 @@ async function exportPayments(){
     dataR.push({range: qS(s2Title,`A2:A${lastRR}`), values: remain.map(p=>[p[0]])});
     dataR.push({range: qS(s2Title,`B2:B${lastRR}`), values: remain.map(p=>[p[1]])});
   }
-  // КРОК 6: нижче списку, через 1 порожній рядок — групи ФОП і крипта (назва+сума), які ми виносили
   let gStart = lastRR + 2;                              // 1 порожній рядок після головного списку
   const putGroup = arr => { if(!arr.length) return;
     const gEnd = gStart + arr.length - 1;
@@ -365,10 +380,10 @@ async function exportPayments(){
     dataR.push({range: qS(s2Title,`B${gStart}:B${gEnd}`), values: arr.map(o=>[o.amt])});
     gStart = gEnd + 2;                                  // +1 порожній рядок перед наступною групою
   };
-  putGroup(fopOut); putGroup(cryOut);
+  putGroup(fop.found); putGroup(cry.found);
   await apiX(SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data:dataR});
 
-  // категорії: назви+суми з 22-го рядка; у рядку 21 — формула суми (крок 5)
+  // 4b) винос знайдених у D/E, F/G, H/I з 22-го рядка; рядок 21 — формула суми
   await apiX(SID, "POST", "/values:batchClear", {ranges:[qS(s2Title,"D21:I")]});
   const catData = [];
   const putCat = (arr, nC, aC) => { if(!arr.length) return;
@@ -377,31 +392,30 @@ async function exportPayments(){
     catData.push({range: qS(s2Title,`${aC}22:${aC}${last}`), values: arr.map(o=>[o.amt])});
     catData.push({range: qS(s2Title,`${aC}21`),             values: [[`=SUM(${aC}22:${aC}${last})`]]}); // сума
   };
-  putCat(fopOut, "D", "E"); putCat(cryOut, "F", "G"); putCat(zamOut, "H", "I");
+  putCat(fop.found, "D", "E"); putCat(cry.found, "F", "G"); putCat(zam.found, "H", "I");
   if(catData.length) await apiX(SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data:catData});
 
-  // фон: спершу скидаємо D21:I на білий, потім червоним — не знайдених
+  // 4c) ФОН: скидаємо D1:I на білий; не знайдених фоп/крипта — ЧЕРВОНИМ у шаблоні (D/F, їхній рядок)
   const s2id = s2.properties.sheetId;
   const rowCount = (s2.properties.gridProperties && s2.properties.gridProperties.rowCount) || 1000;
   const fmt = [{repeatCell:{
-    range:{sheetId:s2id, startRowIndex:20, endRowIndex:rowCount, startColumnIndex:3, endColumnIndex:9},
+    range:{sheetId:s2id, startRowIndex:0, endRowIndex:rowCount, startColumnIndex:3, endColumnIndex:9},
     cell:{userEnteredFormat:{backgroundColor:{red:1,green:1,blue:1}}}, fields:"userEnteredFormat.backgroundColor"
   }}];
-  const red = (p, col) => ({repeatCell:{
-    range:{sheetId:s2id, startRowIndex:21+p, endRowIndex:22+p, startColumnIndex:col, endColumnIndex:col+1},
+  const redCell = (rowIdx, col) => ({repeatCell:{
+    range:{sheetId:s2id, startRowIndex:rowIdx, endRowIndex:rowIdx+1, startColumnIndex:col, endColumnIndex:col+1},
     cell:{userEnteredFormat:{backgroundColor:{red:1,green:0.45,blue:0.45}}}, fields:"userEnteredFormat.backgroundColor"
   }});
-  fopOut.forEach((o,p)=>{ if(!o.found) fmt.push(red(p,3)); });  // стовпець D
-  cryOut.forEach((o,p)=>{ if(!o.found) fmt.push(red(p,5)); });  // стовпець F
-  zamOut.forEach((o,p)=>{ if(!o.found) fmt.push(red(p,7)); });  // стовпець H
+  fop.redRows.forEach(r => fmt.push(redCell(r-1, 3)));   // D{r} (r — номер рядка, індекс r-1)
+  cry.redRows.forEach(r => fmt.push(redCell(r-1, 5)));   // F{r}
   await apiX(SID, "POST", ":batchUpdate", {requests: fmt});
 
-  const moved = fopOut.length + cryOut.length + zamOut.length;
-  const notFound = [...fopOut, ...cryOut, ...zamOut].filter(o => !o.found).length;
+  const movedN = fop.found.length + cry.found.length + zam.found.length;
+  const notFoundN = fop.redRows.length + cry.redRows.length + zam.redRows.length;
   const total = remain.reduce((s,p) => s + p[1], 0);
   setStatus(`✅ Готово. Крок 1: ${cnt1} у «${tTitle}». Крок 2: сортування/чистка. Крок 3: фоп/крипта → D:F. `
-          + `Крок 4-5: винесено ${moved} (фоп ${fopOut.length}/крипта ${cryOut.length}/Замк ${zamOut.length}) + суми в рядку 21; `
-          + `у списку лишилось ${kR} на ${total} грн${notFound ? `; не знайдено ${notFound} (червоним)` : ""}.`, "ok");
+          + `Кроки 4-6: винесено ${movedN} (фоп ${fop.found.length}/крипта ${cry.found.length}/Замк ${zam.found.length}), групи під списком; `
+          + `у списку лишилось ${kR} на ${total} грн${notFoundN ? `; не знайдено ${notFoundN} (червоним у шаблоні D/F)` : ""}.`, "ok");
 }
 
 async function runDistribution(){
