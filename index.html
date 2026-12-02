@@ -70,7 +70,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v65 · розкидати: партнерів беремо з листа «Винести оплати» (верхній список A/B) у A3+</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v66 · розкидати: карти → C листа «Винести оплати» + повний список у фіксований лист</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -532,7 +532,7 @@ async function exportPayments(){
 }
 
 async function runDistribution(){
-  let prefillN = 0;
+  let prefillN = 0, exSid = null, exTitle = null;
 
   // ── ПЕРЕДКРОК (логіку розподілу НЕ змінює): беремо вже готовий список партнерів із листа
   //   «Винести оплати» (поле url_export) — ВЕРХНІЙ список A/B (без фоп/крипти/Замкового: їх
@@ -543,14 +543,14 @@ async function runDistribution(){
     setStatus('<span class="spin"></span>Передкрок: беру партнерів із листа «Винести оплати»…');
     const enc = encodeURIComponent;
     const qS = (title, a1) => "'" + String(title).replace(/'/g,"''") + "'!" + a1;
-    const exSid = (exUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/) || [])[1];
+    exSid = (exUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/) || [])[1];
     const exGidM = exUrl.match(/[?#&]gid=(\d+)/);
     if(!exSid){ setStatus("❌ Невірне посилання «Винести оплати».","err"); return; }
     if(!exGidM){ setStatus("❌ У посиланні «Винести оплати» немає gid листа (…?gid=…).","err"); return; }
     const exMeta = await apiX(exSid, "GET", "?fields=sheets.properties(sheetId,title)");
     const exSheet = exMeta.sheets.find(s => s.properties.sheetId === parseInt(exGidM[1],10));
     if(!exSheet){ setStatus("❌ У листі «Винести оплати» немає вкладки з gid=" + exGidM[1] + ".","err"); return; }
-    const exTitle = exSheet.properties.title;
+    exTitle = exSheet.properties.title;
 
     // верхній список A/B до першого порожнього рядка (нижче — групи фоп/крипта через порожній рядок)
     const ex = await apiX(exSid, "GET",
@@ -895,6 +895,39 @@ async function runDistribution(){
     {range:q("A100"), values:[[log.join("\n")]]},
   ]});
 
+  // ── ПІСЛЯ РОЗПОДІЛУ (лише якщо список брали з листа «Винести оплати»):
+  //   (1) карти кожного партнера → стовпець C того листа (вирівняно за іменем);
+  //   (2) ВЕСЬ список (усі партнери + фоп + крипта) → фіксований лист gid=1758033642, з очищенням.
+  let finalN = 0;
+  if(exSid){
+    const enc = encodeURIComponent;
+    const qS = (title, a1) => "'" + String(title).replace(/'/g,"''") + "'!" + a1;
+    const tr = s => String(s == null ? "" : s).trim();
+
+    // (1) карта-рядок за іменем партнера → C листа «Винести оплати» (лише верхній список, групи фоп/крипта не чіпаємо)
+    setStatus('<span class="spin"></span>Копіюю карти в лист «Винести оплати»…');
+    const cardByName = new Map();
+    for(let i=0;i<partnerNames.length;i++){ const nm = tr(partnerNames[i]); if(nm && !cardByName.has(nm)) cardByName.set(nm, (C[i] && C[i][0]) ? C[i][0] : ""); }
+    const exA = await apiX(exSid, "GET", `/values:batchGet?ranges=${enc(qS(exTitle,"A2:A"))}&valueRenderOption=UNFORMATTED_VALUE`);
+    const aList = (exA.valueRanges[0].values || []).map(r => r[0]);
+    const cCol = [];
+    for(let i=0;i<aList.length;i++){ const nm = tr(aList[i]); if(!nm) break; cCol.push([ cardByName.get(nm) || "" ]); }
+    if(cCol.length) await apiX(exSid, "POST", "/values:batchUpdate", {valueInputOption:"RAW", data:[{range: qS(exTitle, `C2:C${1+cCol.length}`), values: cCol}]});
+
+    // (2) увесь список A2:C{останній} листа «Винести оплати» → фіксований лист gid=1758033642 у «Бот для зп»
+    setStatus('<span class="spin"></span>Збираю повний список у фіксований лист…');
+    const full = await apiX(exSid, "GET", `/values:batchGet?ranges=${enc(qS(exTitle,"A2:C"))}&valueRenderOption=UNFORMATTED_VALUE`);
+    const rows = (full.valueRanges[0].values || []).map(r => [ r[0] ?? "", r[1] ?? "", r[2] ?? "" ]);
+    const FINAL_GID = 1758033642;
+    const fMeta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title)");
+    const fSheet = fMeta.sheets.find(s => s.properties.sheetId === FINAL_GID);
+    if(!fSheet){ setStatus("❌ Не знайшов фіксований лист gid=" + FINAL_GID + " у «Бот для зп».","err"); return; }
+    const fTitle = fSheet.properties.title;
+    await apiX(PAY_SOURCE_SID, "POST", "/values:batchClear", {ranges:[qS(fTitle,"A:C")]});
+    if(rows.length) await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate", {valueInputOption:"RAW", data:[{range: qS(fTitle, `A1:C${rows.length}`), values: rows}]});
+    finalN = rows.filter(r => tr(r[0])).length;
+  }
+
   // Зведення
   let maxCards=0;
   for(let i=0;i<nP;i++){let u=0; for(let j=0;j<N;j++) if(matrix[i][j]>0) u++; if(u>maxCards) maxCards=u;}
@@ -905,7 +938,7 @@ async function runDistribution(){
   $("stats").hidden = false;
   $("log").textContent = log.join("\n");
   $("log").hidden = false;
-  setStatus(`✅ Готово! ${prefillN ? `Узято з «Винести оплати» ${prefillN} партнерів; ` : "Передкрок пропущено (нема посилання «Винести оплати»); "}розподіл записано (${nowStr()}).`, "ok");
+  setStatus(`✅ Готово! ${prefillN ? `Узято з «Винести оплати» ${prefillN} партнерів; розподіл записано; карти → стовпець C того листа; повний список (${finalN}) → фіксований лист. ` : "Передкрок пропущено (нема посилання «Винести оплати»); розподіл записано. "}(${nowStr()}).`, "ok");
 }
 </script>
 </body>
