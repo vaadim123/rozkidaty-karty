@@ -70,7 +70,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v59 · + розділ «Курс валют» (USD, USDT)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v60 · реквізити ФОП (дата+сума) + крипта (usdt за курсом)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -428,6 +428,55 @@ async function exportPayments(){
   fop.redRows.forEach(r => fmt.push(redCell(r-1, 3)));   // D{r} (r — номер рядка, індекс r-1)
   cry.redRows.forEach(r => fmt.push(redCell(r-1, 5)));   // F{r}
   await apiX(SID, "POST", ":batchUpdate", {requests: fmt});
+
+  // ── КРОК 7 (якщо вказано «попередній розподіл»): реквізити ФОП у стовпець C біля групи ФОП.
+  //   Беремо блок реквізитів партнера з листа-попереднього (один-в-один) і міняємо ЛИШЕ:
+  //   • останню дату (DD.MM.YYYY) у призначенні → на обрану в полі «Дата»;
+  //   • суму «N грн» → на поточну суму партнера.
+  let step7 = 0;
+  if(urlPrelimEl.value.trim()){
+    setStatus('<span class="spin"></span>Крок 7: реквізити ФОП…');
+    const pm = urlPrelimEl.value.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+    if(pm){
+      const pSid = pm[1], pGid = gidOf(urlPrelimEl.value);
+      const pMeta = await apiX(pSid, "GET", "?fields=sheets.properties(sheetId,title,index)");
+      let pSheet = (pGid != null) ? pMeta.sheets.find(s => s.properties.sheetId === pGid) : null;
+      if(!pSheet) pSheet = pMeta.sheets.find(s => s.properties.index === 0) || pMeta.sheets[0];
+      const pTitle = pSheet.properties.title;
+      const pg = await apiX(pSid, "GET", `/values:batchGet?ranges=${enc(qS(pTitle,"A1:A"))}&ranges=${enc(qS(pTitle,"C1:C"))}`);
+      const pA = (pg.valueRanges[0].values || []).map(r => r[0]);
+      const pC = (pg.valueRanges[1].values || []).map(r => r[0]);
+      // мапа: назва → блок реквізитів ФОП (C містить ознаки ФОП, не гаманець)
+      const isWallet = s => /гаманець/i.test(String(s||""));
+      const isFopReq = s => /платник|отримувач|iban|єдрпоу|фоп/i.test(String(s||"")) && !isWallet(s);
+      const reqMap = new Map(), walMap = new Map();       // назва → блок (ФОП / гаманець)
+      for(let i=0;i<Math.max(pA.length,pC.length);i++){
+        const nm = pA[i], cc = pC[i]; if(!nm || !cc) continue; const kn = norm(nm);
+        if(isWallet(cc)){ if(!walMap.has(kn)) walMap.set(kn, String(cc)); }
+        else if(isFopReq(cc)){ if(!reqMap.has(kn)) reqMap.set(kn, String(cc)); }
+      }
+      const selDate = (() => { const v = dateEl.value; if(!v) return null; const p = v.split("-"); return `${p[2]}.${p[1]}.${p[0]}`; })();  // DD.MM.YYYY
+      const grp = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+      // ФОП: лишаємо блок один-в-один, міняємо останню дату й суму «N грн»
+      const updFop = (block, amt) => { let b = String(block);
+        if(selDate){ const ds = b.match(/\d{1,2}\.\d{1,2}\.\d{4}/g); if(ds && ds.length){ const last = ds[ds.length-1], k = b.lastIndexOf(last); b = b.slice(0,k) + selDate + b.slice(k+last.length); } }
+        const as = b.match(/[\d  ]+грн/g); if(as && as.length){ const last = as[as.length-1], k = b.lastIndexOf(last); b = b.slice(0,k) + grp(amt) + " грн" + b.slice(k+last.length); }
+        return b;
+      };
+      // Крипта: той самий гаманець, сума в USDT = округлення(грн ÷ курс крипти); міняємо «N usdt»
+      const rate = parseFloat(String(rateCryptoEl.value).replace(",", "."));
+      const updWal = (block, amt) => { let b = String(block);
+        if(rate > 0){ const usdt = Math.round(amt / rate); const us = b.match(/[\d  .]+usdt/ig); if(us && us.length){ const last = us[us.length-1], k = b.lastIndexOf(last); b = b.slice(0,k) + usdt + " usdt" + b.slice(k+last.length); } }
+        return b;
+      };
+      const fopStartRow = lastRR + 2;                           // група ФОП у A/B (крок 6)
+      const cryStartRow = lastRR + 3 + fop.found.length;        // група крипта (після ФОП + 1 порожній рядок)
+      const cData = [];
+      fop.found.forEach((o,i) => { const bl = reqMap.get(norm(o.name)); if(bl){ cData.push({range: qS(s2Title, `C${fopStartRow+i}`), values:[[ updFop(bl, o.amt) ]]}); step7++; } });
+      cry.found.forEach((o,i) => { const bl = walMap.get(norm(o.name)); if(bl){ cData.push({range: qS(s2Title, `C${cryStartRow+i}`), values:[[ updWal(bl, o.amt) ]]}); step7++; } });
+      if(cData.length) await apiX(SID, "POST", "/values:batchUpdate", {valueInputOption:"RAW", data:cData});
+    }
+  }
 
   const movedN = fop.found.length + cry.found.length + zam.found.length;
   const notFoundN = fop.redRows.length + cry.redRows.length + zam.redRows.length;
