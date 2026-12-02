@@ -70,7 +70,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v66 · розкидати: карти → C листа «Винести оплати» + повний список у фіксований лист</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v67 · нова кнопка «Підготовка до розрахунку» (фіксований лист Data: дати, чистка, галочки, M2)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -88,6 +88,10 @@
     </div>
 
     <div class="steps">
+      <div class="lbl">Підготовка до розрахунку</div>
+      <div class="hint">Готує фіксований лист «Бот для зп» (Data): знімає фільтри, ставить період дат (D3/E3), чистить стовпці L/R/V з 4-го рядка, вмикає галочки «Только это» (C3↓), перевіряє повідомлення M2.</div>
+      <button id="run_prep">Підготовка до розрахунку</button>
+
       <div class="lbl">Винести оплати</div>
       <div class="hint">Посилання на лист, КУДИ вивести оплати (різне щоразу). Джерело «Бот для зп» — фіксоване.</div>
       <input id="url_export" placeholder="https://docs.google.com/spreadsheets/d/...  (?gid=...)">
@@ -141,8 +145,8 @@ const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → грн)
-const btnExport = $("run_export"), btnDist = $("run_dist");
-const allBtns = [btnExport, btnDist];
+const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist");
+const allBtns = [btnPrep, btnExport, btnDist];
 const setBusy = b => allBtns.forEach(x => x.disabled = b);
 
 clientEl.value = localStorage.getItem("gclient") || DEFAULT_CLIENT;
@@ -225,6 +229,8 @@ function runTask(taskFn, urlInput){
   }
 }
 
+const PREP_URL = "https://docs.google.com/spreadsheets/d/15oH9TaLn2WBwhYwB-HPIRyWLGrpmTcf3WIoA51dSo0Y/edit?gid=0";
+btnPrep.onclick   = () => runTask(prepareCalc, {value: PREP_URL});
 btnExport.onclick = () => runTask(exportPayments, urlExportEl);
 btnDist.onclick   = () => runTask(runDistribution, urlEl);
 
@@ -240,6 +246,61 @@ const PAY_TARGET_SID = "1WER4lgVgsS4r-KuTiaai0EOJalc-WZbeYl4EoK0yi0M"; // гол
 const PAY_TARGET_GID = 1106078084;                                     // лист «Клієнти КЦ (партнери)»
 const PAY_TARGET_NAME = "Клієнти КЦ (партнери)";
 // Крок 2 пише на лист із посилання, яке вводять у поле (воно різне щоразу).
+
+// ── ПІДГОТОВКА ДО РОЗРАХУНКУ (найперший крок, окрема кнопка). Фіксований лист «Бот для зп» (Data, gid 0):
+//   1) знімаємо фільтр; 2) «Только это» (C3↓) вмикаємо — відтворення кнопок «− потім A+» (C2);
+//   3) E3 = сьогодні; 4) D3 = початок півмісяця (1 або 16 числа цього місяця); 5) чистимо L/R/V з 4-го рядка;
+//   6) перевіряємо повідомлення M2 (не руйнуємо).
+async function prepareCalc(){
+  const enc = encodeURIComponent;
+  const qS = (title, a1) => "'" + String(title).replace(/'/g,"''") + "'!" + a1;
+
+  setStatus('<span class="spin"></span>Готую лист «Бот для зп» (Data)…');
+  const meta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title,index)");
+  const sh = meta.sheets.find(s => s.properties.sheetId === PAY_SOURCE_GID)
+          || meta.sheets.find(s => s.properties.index === 0) || meta.sheets[0];
+  const title = sh.properties.title, sheetId = sh.properties.sheetId;
+
+  // 1) знімаємо базовий фільтр (якщо є)
+  try { await apiX(PAY_SOURCE_SID, "POST", ":batchUpdate", {requests:[{clearBasicFilter:{sheetId}}]}); } catch(e){}
+
+  // 3-4) дати: E3 = сьогодні; D3 = початок поточного півмісяця (1 або 16 числа цього місяця)
+  const now = new Date();
+  const e3 = `${now.getFullYear()}-${pad2(now.getMonth()+1)}-${pad2(now.getDate())}`;
+  const startDay = now.getDate() <= 15 ? 1 : 16;
+  const d3 = `${now.getFullYear()}-${pad2(now.getMonth()+1)}-${pad2(startDay)}`;
+
+  // 5) чистимо L, R, V з 4-го рядка і нижче
+  await apiX(PAY_SOURCE_SID, "POST", "/values:batchClear",
+    {ranges:[qS(title,"L4:L"), qS(title,"R4:R"), qS(title,"V4:V")]});
+
+  // 2) «Только это» (C3↓) = TRUE — відтворюємо ефект кнопок «− потім A+» (це макроси Apps Script,
+  //    їх НЕ МОЖНА натиснути через Sheets API, тож одразу ставимо кінцевий стан «усі увімкнені»).
+  const bres = await apiX(PAY_SOURCE_SID, "GET", `/values:batchGet?ranges=${enc(qS(title,"B3:B"))}`);
+  const bcol = (bres.valueRanges[0].values || []);
+  let lastRow = 2;
+  for(let i=0;i<bcol.length;i++){ if(bcol[i] && String(bcol[i][0] ?? "").trim() !== "") lastRow = 3 + i; }
+  const data = [{range: qS(title,"D3"), values:[[d3]]}, {range: qS(title,"E3"), values:[[e3]]}];
+  let checkedN = 0;
+  if(lastRow >= 3){
+    const vals = []; for(let r=3;r<=lastRow;r++) vals.push([true]);
+    checkedN = vals.length;
+    data.push({range: qS(title,`C3:C${lastRow}`), values: vals});
+  }
+  await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data});
+
+  // 6) M2 — перевіряємо повідомлення для клієнта (не руйнуємо, лише попереджаємо, якщо не те)
+  const m2r = await apiX(PAY_SOURCE_SID, "GET", `/values:batchGet?ranges=${enc(qS(title,"M2"))}`);
+  const m2 = ((m2r.valueRanges[0].values || [])[0] || [])[0];
+  const m2txt = m2 == null ? "" : String(m2);
+  const okMsg = /добрий вечір[\s\S]*ро[зх]рахунок[\s\S]*ко?лл?[\s\S]*центр[\s\S]*карт[\s\S]*оплат[\s\S]*завтра/i.test(m2txt);
+  const m2note = okMsg ? ""
+    : ` ⚠️ Перевір M2 — очікував «Добрий вечір. Розрахунок по колл центру. Карту для оплати надам завтра.», зараз: «${m2txt.slice(0,120).replace(/\n/g," ⏎ ")}».`;
+
+  setStatus(`✅ Підготовка готова. Період D3 ${d3} → E3 ${e3}; фільтр знято; очищено L/R/V (з 4-го рядка); галочки «Только это» увімкнено: ${checkedN}.${m2note}`
+          + ` <br>ℹ️ Кнопки «−/A+» (C2) — макроси Apps Script, через API їх натиснути не можна; відтворено їхній ефект (усі галочки C увімкнено). Якщо мало бути інакше — натисни їх вручну або скажи.`,
+          m2note ? "err" : "ok");
+}
 
 async function exportPayments(){
   const enc = encodeURIComponent;
