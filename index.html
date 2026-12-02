@@ -70,7 +70,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v61 · одне поле курсу крипти (прибрав USD)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v62 · контроль гаманців: звірка адреси символ-у-символ після запису</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -430,7 +430,7 @@ async function exportPayments(){
   //   Беремо блок реквізитів партнера з листа-попереднього (один-в-один) і міняємо ЛИШЕ:
   //   • останню дату (DD.MM.YYYY) у призначенні → на обрану в полі «Дата»;
   //   • суму «N грн» → на поточну суму партнера.
-  let step7 = 0;
+  let step7 = 0, walWarn = "";
   if(urlPrelimEl.value.trim()){
     setStatus('<span class="spin"></span>Крок 7: реквізити ФОП…');
     const pm = urlPrelimEl.value.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
@@ -466,12 +466,39 @@ async function exportPayments(){
         if(rate > 0){ const usdt = Math.round(amt / rate); const us = b.match(/[\d  .]+usdt/ig); if(us && us.length){ const last = us[us.length-1], k = b.lastIndexOf(last); b = b.slice(0,k) + usdt + " usdt" + b.slice(k+last.length); } }
         return b;
       };
+      // Адреси гаманців у блоці = довгі буквено-цифрові токени (TRC20/ERC20/BTC/SOL — ≥25 знаків, без пробілів)
+      const addrsOf = s => (String(s).match(/[A-Za-z0-9]{25,}/g) || []);
       const fopStartRow = lastRR + 2;                           // група ФОП у A/B (крок 6)
       const cryStartRow = lastRR + 3 + fop.found.length;        // група крипта (після ФОП + 1 порожній рядок)
-      const cData = [];
+      const cData = [], cryChk = [];                            // cryChk — гаманці, які звіримо після запису
       fop.found.forEach((o,i) => { const bl = reqMap.get(norm(o.name)); if(bl){ cData.push({range: qS(s2Title, `C${fopStartRow+i}`), values:[[ updFop(bl, o.amt) ]]}); step7++; } });
-      cry.found.forEach((o,i) => { const bl = walMap.get(norm(o.name)); if(bl){ cData.push({range: qS(s2Title, `C${cryStartRow+i}`), values:[[ updWal(bl, o.amt) ]]}); step7++; } });
+      cry.found.forEach((o,i) => { const bl = walMap.get(norm(o.name)); if(bl){ const row = cryStartRow+i, out = updWal(bl, o.amt);
+        cData.push({range: qS(s2Title, `C${row}`), values:[[ out ]]}); step7++;
+        cryChk.push({name:o.name, row, srcAddrs:addrsOf(bl)}); } });
       if(cData.length) await apiX(SID, "POST", "/values:batchUpdate", {valueInputOption:"RAW", data:cData});
+
+      // ── КОНТРОЛЬ ГАМАНЦІВ: читаємо назад те, що РЕАЛЬНО лягло в таблицю, і звіряємо
+      //    адресу гаманця символ-у-символ із джерелом. Збіг → зелена клітинка C; розбіжність → червона + попередження.
+      if(cryChk.length){
+        setStatus('<span class="spin"></span>Звіряю гаманці (читаю назад із таблиці)…');
+        const r0 = cryChk[0].row, r1 = cryChk[cryChk.length-1].row;
+        const back = await apiX(SID, "GET", `/values/${enc(qS(s2Title, `C${r0}:C${r1}`))}?valueRenderOption=UNFORMATTED_VALUE`);
+        const rows = back.values || [];
+        cryChk.forEach(c => {
+          const v = rows[c.row - r0], actual = (v && v[0] != null) ? String(v[0]) : "";
+          const a = addrsOf(actual);
+          c.ok = c.srcAddrs.length > 0 && a.join("|") === c.srcAddrs.join("|");
+        });
+        const vfmt = cryChk.map(c => ({repeatCell:{
+          range:{sheetId:s2id, startRowIndex:c.row-1, endRowIndex:c.row, startColumnIndex:2, endColumnIndex:3},
+          cell:{userEnteredFormat:{backgroundColor: c.ok ? {red:0.76,green:0.93,blue:0.76} : {red:1,green:0.45,blue:0.45}}},
+          fields:"userEnteredFormat.backgroundColor"}}));
+        if(vfmt.length) await apiX(SID, "POST", ":batchUpdate", {requests: vfmt});
+        const bad = cryChk.filter(c => !c.ok);
+        walWarn = bad.length
+          ? ` ⚠️ УВАГА: гаманець НЕ збігся один-в-один у: ${bad.map(c=>`${c.name} (C${c.row})`).join(", ")} — НЕ оплачуй, звір вручну (червоні клітинки C).`
+          : ` 🔒 Гаманці звірені: ${cryChk.length}/${cryChk.length} збіглися символ-у-символ (зелені клітинки C).`;
+      }
     }
   }
 
@@ -480,7 +507,7 @@ async function exportPayments(){
   const total = remain.reduce((s,p) => s + p[1], 0);
   setStatus(`✅ Готово. Крок 1: ${cnt1} у «${tTitle}». Крок 2: сортування/чистка. Крок 3: фоп/крипта → D:F. `
           + `Кроки 4-6: винесено ${movedN} (фоп ${fop.found.length}/крипта ${cry.found.length}/Замк ${zam.found.length}), групи під списком; `
-          + `у списку лишилось ${kR} на ${total} грн${notFoundN ? `; не знайдено ${notFoundN} (червоним у шаблоні D/F)` : ""}.`, "ok");
+          + `у списку лишилось ${kR} на ${total} грн${notFoundN ? `; не знайдено ${notFoundN} (червоним у шаблоні D/F)` : ""}.${walWarn}`, walWarn.includes("⚠️") ? "err" : "ok");
 }
 
 async function runDistribution(){
