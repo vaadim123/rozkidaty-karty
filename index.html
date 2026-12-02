@@ -41,6 +41,11 @@
   button:hover{background:var(--accent-press)}
   button:active{transform:translateY(1px)}
   button:disabled{opacity:.55; cursor:not-allowed}
+  .rates{margin-top:18px}
+  .rates .lbl{font-size:13px; color:var(--accent); font-weight:600}
+  .rates .hint{font-size:12px; color:var(--muted); margin:0 0 6px}
+  .rate-row{display:flex; gap:10px}
+  .rate-row > div{flex:1}
   .steps{margin-top:22px; display:flex; flex-direction:column; gap:8px}
   .steps button{margin-top:2px}
   .steps .lbl{font-size:13px; color:var(--accent); font-weight:600; margin:14px 0 0}
@@ -65,7 +70,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v58 · не знайдених — червоним у шаблоні; + поле адреси й вибір дати</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v59 · + розділ «Курс валют» (USD, USDT)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -73,6 +78,15 @@
 
     <label for="client">Google OAuth Client ID</label>
     <input id="client" placeholder="1234567890-xxxx.apps.googleusercontent.com">
+
+    <div class="rates">
+      <div class="lbl">Курс валют</div>
+      <div class="hint">Знадобиться далі.</div>
+      <div class="rate-row">
+        <div><label for="rate_usd">Долар (USD → грн)</label><input id="rate_usd" type="number" step="0.0001" inputmode="decimal" placeholder="напр. 41.5"></div>
+        <div><label for="rate_crypto">Крипта (USDT → грн)</label><input id="rate_crypto" type="number" step="0.0001" inputmode="decimal" placeholder="напр. 42.0"></div>
+      </div>
+    </div>
 
     <div class="steps">
       <div class="lbl">Винести оплати</div>
@@ -127,6 +141,7 @@ const CARD_RULES = [
 const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
+const rateUsdEl = $("rate_usd"), rateCryptoEl = $("rate_crypto");  // курс валют (застосуємо пізніше)
 const btnExport = $("run_export"), btnDist = $("run_dist");
 const allBtns = [btnExport, btnDist];
 const setBusy = b => allBtns.forEach(x => x.disabled = b);
@@ -139,6 +154,10 @@ clientEl.oninput = () => localStorage.setItem("gclient", clientEl.value.trim());
 urlEl.oninput = () => localStorage.setItem("gurl", urlEl.value.trim());
 urlPrelimEl.oninput = () => localStorage.setItem("gurl_prelim", urlPrelimEl.value.trim());
 dateEl.oninput = () => localStorage.setItem("gpay_date", dateEl.value);
+rateUsdEl.value = localStorage.getItem("grate_usd") || "";
+rateCryptoEl.value = localStorage.getItem("grate_crypto") || "";
+rateUsdEl.oninput = () => localStorage.setItem("grate_usd", rateUsdEl.value.trim());
+rateCryptoEl.oninput = () => localStorage.setItem("grate_crypto", rateCryptoEl.value.trim());
 
 let tokenClient = null, tokenCid = null, accessToken = null, SID = null;
 
