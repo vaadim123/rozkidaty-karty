@@ -70,7 +70,7 @@
 </head>
 <body>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v68 · підготовка: M2 не чіпаємо, кнопки «− потім A+» відтворюємо (усі галочки «Только это» увімкнено)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v69 · «Курс крипти» перенесено в блок «Винести оплати» (під «Дата»)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -78,14 +78,6 @@
 
     <label for="client">Google OAuth Client ID</label>
     <input id="client" placeholder="1234567890-xxxx.apps.googleusercontent.com">
-
-    <div class="rates">
-      <div class="lbl">Курс крипти</div>
-      <div class="hint">USDT → грн. Сума в USDT = округлення(грн ÷ курс).</div>
-      <div class="rate-row">
-        <div><label for="rate_crypto">Курс (USDT → грн)</label><input id="rate_crypto" type="number" step="0.0001" inputmode="decimal" placeholder="напр. 42.0"></div>
-      </div>
-    </div>
 
     <div class="steps">
       <div class="lbl">Підготовка до розрахунку</div>
@@ -99,6 +91,8 @@
       <input id="url_prelim" placeholder="https://docs.google.com/spreadsheets/d/...">
       <div class="hint">Дата:</div>
       <input id="pay_date" type="date">
+      <div class="hint">Курс крипти (USDT → грн). Сума в USDT = округлення(грн ÷ курс).</div>
+      <input id="rate_crypto" type="number" step="0.0001" inputmode="decimal" placeholder="Курс USDT → грн, напр. 42.0">
       <button id="run_export">Винести оплати</button>
 
       <div class="lbl">Розкидати суми по картах</div>
