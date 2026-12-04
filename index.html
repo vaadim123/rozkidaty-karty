@@ -66,11 +66,17 @@
   @keyframes s{to{transform:rotate(360deg)}}
   details{margin-top:14px; font-size:13px; color:var(--muted)}
   summary{cursor:pointer}
+  #openApp{position:fixed; top:14px; right:14px; z-index:50; width:46px; height:46px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center; text-decoration:none; font-size:22px; line-height:1;
+    background:var(--accent); color:#04201d; box-shadow:0 2px 12px #0007; transition:transform .12s, filter .12s}
+  #openApp:hover{filter:brightness(1.08); transform:scale(1.06)}
+  #openApp:active{transform:scale(.96)}
 </style>
 </head>
 <body>
+  <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v70 · підготовка: галочки «Только это» лише де є ім'я партнера (ефект кнопки «A»)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v71 · розсилка: 2 кнопки (нагадування / призупинення) + кругла кнопка-посилання зверху</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -99,6 +105,11 @@
       <div class="hint">Посилання на таблицю (закріплене):</div>
       <input id="url" placeholder="https://docs.google.com/spreadsheets/d/...">
       <button id="run_dist">Розкидати суми по картах</button>
+
+      <div class="lbl">Підготовка до розсилки</div>
+      <div class="hint">Фіксований лист «Бот для зп» (Data): знімає фільтр, прибирає всі галочки C, вмикає фільтр «лише V=1», ставить галочки й повідомлення в стовпець T лише несплаченим (V=1). Два тексти на вибір.</div>
+      <button id="run_mail">Розсилка — нагадування (останній день)</button>
+      <button id="run_mail2">Розсилка — призупинення (прострочено)</button>
     </div>
 
     <div id="status" class="status"></div>
@@ -139,8 +150,8 @@ const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → грн)
-const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist");
-const allBtns = [btnPrep, btnExport, btnDist];
+const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2");
+const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2];
 const setBusy = b => allBtns.forEach(x => x.disabled = b);
 
 clientEl.value = localStorage.getItem("gclient") || DEFAULT_CLIENT;
@@ -227,6 +238,8 @@ const PREP_URL = "https://docs.google.com/spreadsheets/d/15oH9TaLn2WBwhYwB-HPIRy
 btnPrep.onclick   = () => runTask(prepareCalc, {value: PREP_URL});
 btnExport.onclick = () => runTask(exportPayments, urlExportEl);
 btnDist.onclick   = () => runTask(runDistribution, urlEl);
+btnMail.onclick   = () => runTask(prepareMailing, {value: PREP_URL});
+btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
@@ -289,6 +302,78 @@ async function prepareCalc(){
   // M2 не чіпаємо (за вказівкою).
 
   setStatus(`✅ Підготовка готова. Період D3 ${d3} → E3 ${e3}; фільтр знято; очищено L/R/V (з 4-го рядка); «Только это» (ефект «A») — галочки лише де є ім'я партнера: ${checkedN}.`, "ok");
+}
+
+// ── ПІДГОТОВКА ДО РОЗСИЛКИ (спільне ядро). Фіксований лист «Бот для зп» (Data, gid 0):
+//   1) знімаємо фільтр; 2) прибираємо всі галочки C; 3-4) вмикаємо фільтр «лише V=1»;
+//   5) ставимо галочки C лише де V=1; 6) у стовпець T несплаченим (V=1) пишемо задане повідомлення.
+//   MSG — текст у T; kind — підпис для статусу; extra — додаток до статусу.
+async function mailingPrep(MSG, kind, extra){
+  const enc = encodeURIComponent;
+  const qS = (title, a1) => "'" + String(title).replace(/'/g,"''") + "'!" + a1;
+
+  setStatus(`<span class="spin"></span>Готую розсилку (${kind})…`);
+  const meta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title,index)");
+  const sh = meta.sheets.find(s => s.properties.sheetId === PAY_SOURCE_GID)
+          || meta.sheets.find(s => s.properties.index === 0) || meta.sheets[0];
+  const title = sh.properties.title, sheetId = sh.properties.sheetId;
+
+  // читаємо B (межа рядків) і V (несплачені = 1)
+  const got = await apiX(PAY_SOURCE_SID, "GET",
+    `/values:batchGet?ranges=${enc(qS(title,"B3:B"))}&ranges=${enc(qS(title,"V3:V"))}&valueRenderOption=UNFORMATTED_VALUE`);
+  const bcol = (got.valueRanges[0].values || []);
+  const vcol = (got.valueRanges[1].values || []);
+  const cell = (col,i) => (col[i] && col[i][0] != null) ? col[i][0] : "";
+  let lastRow = 2;
+  for(let i=0;i<bcol.length;i++){ if(String(cell(bcol,i)).trim() !== "") lastRow = 3 + i; }
+
+  // 1) знімаємо старий фільтр (якщо є)
+  try { await apiX(PAY_SOURCE_SID, "POST", ":batchUpdate", {requests:[{clearBasicFilter:{sheetId}}]}); } catch(e){}
+
+  // 2) прибираємо всі галочки C; 5) TRUE лише де V=1; 6) T — повідомлення лише несплаченим (V=1),
+  //    інші рядки T НЕ чіпаємо (писали лише тим, кого відсортували).
+  const data = [];
+  let n1 = 0;
+  if(lastRow >= 3){
+    const cvals = [];
+    for(let r=3;r<=lastRow;r++){ const i=r-3; const is1 = Number(cell(vcol,i)) === 1;
+      cvals.push([is1]);
+      if(is1){ n1++; data.push({range: qS(title,`T${r}`), values:[[MSG]]}); }
+    }
+    data.unshift({range: qS(title,`C3:C${lastRow}`), values: cvals});   // спершу галочки (усі FALSE, крім V=1)
+  }
+  if(data.length) await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data});
+
+  // 3-4) вмикаємо фільтр: заголовок — рядок 3, фільтрування з рядка 4; показуємо лише V=1 (стовпець V = індекс 21)
+  await apiX(PAY_SOURCE_SID, "POST", ":batchUpdate", {requests:[{ setBasicFilter: { filter: {
+    range: { sheetId, startRowIndex: 2, startColumnIndex: 0 },
+    criteria: { "21": { condition: { type: "NUMBER_EQ", values: [{ userEnteredValue: "1" }] } } }
+  }}}]});
+
+  setStatus(`✅ Розсилка підготовлена (${kind}). Фільтр: показано лише несплачених (V=1) — ${n1}. Галочки C і повідомлення в T поставлено лише цим ${n1}.${extra || ""}`, "ok");
+}
+
+// Розсилка 1 — НАГАДУВАННЯ (сьогодні останній день). Фраза: 1-15 → «5 числа», 16-31 → «20 числа».
+async function prepareMailing(){
+  const day = new Date().getDate();
+  const dueLine = day <= 15 ? "сьогодні - 5 числа." : "сьогодні - 20 числа.";
+  const MSG = "🟡 Доброго дня!\n"
+            + "Це автоматичне нагадування — у нас відсутня оплата за поточний період.\n"
+            + "Нагадуємо, що крайній термін оплати — " + dueLine + "\n"
+            + "Дякуємо за своєчасну оплату!\n"
+            + "Зможете сьогодні оплатити?";
+  return mailingPrep(MSG, "нагадування", ` Фраза терміну: «${dueLine}»`);
+}
+
+// Розсилка 2 — ПРИЗУПИНЕННЯ (оплата прострочена, дзвінки зупинено). Текст фіксований.
+async function prepareMailingStop(){
+  const MSG = "🔴❌🔴 Системне повідомлення:\n"
+            + "По вашому проєкту зафіксовано відсутність оплати станом на вчорашній день (кінцева дата оплати).\n"
+            + "Відповідно до налаштувань системи, обробка дзвінків автоматично призупинена до моменту надходження оплати.\n"
+            + "Робота буде відновлена після зарахування коштів.\n"
+            + "Якщо оплата вже була здійснена — прохання повідомити про це.\n"
+            + "Підкажіть, будь ласка, коли зможете здійснити оплату?";
+  return mailingPrep(MSG, "призупинення");
 }
 
 async function exportPayments(){
