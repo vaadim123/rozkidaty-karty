@@ -76,7 +76,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v71 · розсилка: 2 кнопки (нагадування / призупинення) + кругла кнопка-посилання зверху</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v72 · розсилка: фільтр V по значенню (лише «1», ховаємо «(Пустые)» і «2») на обох кнопках</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -318,14 +318,14 @@ async function mailingPrep(MSG, kind, extra){
           || meta.sheets.find(s => s.properties.index === 0) || meta.sheets[0];
   const title = sh.properties.title, sheetId = sh.properties.sheetId;
 
-  // читаємо B (межа рядків) і V (несплачені = 1)
+  // читаємо B (межа рядків) і V (несплачені = 1) — ФОРМАТОВАНО, щоб збіглося зі значеннями фільтра
   const got = await apiX(PAY_SOURCE_SID, "GET",
-    `/values:batchGet?ranges=${enc(qS(title,"B3:B"))}&ranges=${enc(qS(title,"V3:V"))}&valueRenderOption=UNFORMATTED_VALUE`);
+    `/values:batchGet?ranges=${enc(qS(title,"B3:B"))}&ranges=${enc(qS(title,"V3:V"))}`);
   const bcol = (got.valueRanges[0].values || []);
   const vcol = (got.valueRanges[1].values || []);
-  const cell = (col,i) => (col[i] && col[i][0] != null) ? col[i][0] : "";
+  const cell = (col,i) => (col[i] && col[i][0] != null) ? String(col[i][0]).trim() : "";
   let lastRow = 2;
-  for(let i=0;i<bcol.length;i++){ if(String(cell(bcol,i)).trim() !== "") lastRow = 3 + i; }
+  for(let i=0;i<bcol.length;i++){ if(cell(bcol,i) !== "") lastRow = 3 + i; }
 
   // 1) знімаємо старий фільтр (якщо є)
   try { await apiX(PAY_SOURCE_SID, "POST", ":batchUpdate", {requests:[{clearBasicFilter:{sheetId}}]}); } catch(e){}
@@ -334,9 +334,11 @@ async function mailingPrep(MSG, kind, extra){
   //    інші рядки T НЕ чіпаємо (писали лише тим, кого відсортували).
   const data = [];
   let n1 = 0;
+  const seenV = new Set();                                        // усі значення V для фільтра «по значенню»
   if(lastRow >= 3){
     const cvals = [];
-    for(let r=3;r<=lastRow;r++){ const i=r-3; const is1 = Number(cell(vcol,i)) === 1;
+    for(let r=3;r<=lastRow;r++){ const i=r-3; const v = cell(vcol,i); const is1 = v === "1";
+      seenV.add(v);
       cvals.push([is1]);
       if(is1){ n1++; data.push({range: qS(title,`T${r}`), values:[[MSG]]}); }
     }
@@ -344,10 +346,13 @@ async function mailingPrep(MSG, kind, extra){
   }
   if(data.length) await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data});
 
-  // 3-4) вмикаємо фільтр: заголовок — рядок 3, фільтрування з рядка 4; показуємо лише V=1 (стовпець V = індекс 21)
+  // 3-4) фільтр ПО ЗНАЧЕННЮ (як у Google: показати лише «1», сховати «(Пустые)» і «2»):
+  //      ховаємо всі значення V, крім «1». Заголовок — рядок 3, фільтрування з рядка 4; V = індекс 21.
+  const hiddenValues = [...seenV].filter(v => v !== "1");
+  if(!hiddenValues.includes("")) hiddenValues.push("");           // ховаємо й порожні (Пустые)
   await apiX(PAY_SOURCE_SID, "POST", ":batchUpdate", {requests:[{ setBasicFilter: { filter: {
     range: { sheetId, startRowIndex: 2, startColumnIndex: 0 },
-    criteria: { "21": { condition: { type: "NUMBER_EQ", values: [{ userEnteredValue: "1" }] } } }
+    criteria: { "21": { hiddenValues } }
   }}}]});
 
   setStatus(`✅ Розсилка підготовлена (${kind}). Фільтр: показано лише несплачених (V=1) — ${n1}. Галочки C і повідомлення в T поставлено лише цим ${n1}.${extra || ""}`, "ok");
