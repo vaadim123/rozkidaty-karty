@@ -66,6 +66,11 @@
   @keyframes s{to{transform:rotate(360deg)}}
   details{margin-top:14px; font-size:13px; color:var(--muted)}
   summary{cursor:pointer}
+  textarea{width:100%; box-sizing:border-box; margin-top:6px; background:#0b0d12; color:#e7ecf3;
+    border:1px solid var(--line); border-radius:11px; padding:11px 13px; font-size:14px; resize:vertical; font-family:inherit}
+  textarea:focus{outline:none; border-color:var(--accent)}
+  .row2{display:flex; gap:10px}
+  .row2>div{flex:1}
   #openApp{position:fixed; top:14px; right:14px; z-index:50; width:46px; height:46px; border-radius:50%;
     display:flex; align-items:center; justify-content:center; text-decoration:none; font-size:22px; line-height:1;
     background:var(--accent); color:#04201d; box-shadow:0 2px 12px #0007; transition:transform .12s, filter .12s}
@@ -76,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v72 · розсилка: фільтр V по значенню (лише «1», ховаємо «(Пустые)» і «2») на обох кнопках</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v73 · кнопка «Проставити статус оплат зі списку» (ім'я → значення у стовпець, напр. V=1)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -110,6 +115,15 @@
       <div class="hint">Фіксований лист «Бот для зп» (Data): знімає фільтр, прибирає всі галочки C, вмикає фільтр «лише V=1», ставить галочки й повідомлення в стовпець T лише несплаченим (V=1). Два тексти на вибір.</div>
       <button id="run_mail">Розсилка — нагадування (останній день)</button>
       <button id="run_mail2">Розсилка — призупинення (прострочено)</button>
+
+      <div class="lbl">Проставити статус оплат (зі списку)</div>
+      <div class="hint">Встав імена (по одному в рядок). Кнопка знайде їх у стовпці A листа «Бот для зп» і проставить значення у вказаний стовпець. <b>V = статус оплати</b> (1 = не оплатив, 2 = оплатив). Стовпець <b>R не чіпай</b> — там суми. Префікс «В1/В2…» ігнорується при пошуку.</div>
+      <textarea id="st_names" rows="6" placeholder="Окрушко Андрій&#10;Костогриз Дмитро&#10;Серов Андрій&#10;…"></textarea>
+      <div class="row2">
+        <div><label for="st_col">Стовпець</label><input id="st_col" value="V" placeholder="V"></div>
+        <div><label for="st_val">Значення</label><input id="st_val" value="1" placeholder="1"></div>
+      </div>
+      <button id="run_status">Проставити у стовпець</button>
     </div>
 
     <div id="status" class="status"></div>
@@ -150,8 +164,9 @@ const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → грн)
-const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2");
-const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2];
+const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status");
+const stNamesEl = $("st_names"), stColEl = $("st_col"), stValEl = $("st_val");
+const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus];
 const setBusy = b => allBtns.forEach(x => x.disabled = b);
 
 clientEl.value = localStorage.getItem("gclient") || DEFAULT_CLIENT;
@@ -240,6 +255,7 @@ btnExport.onclick = () => runTask(exportPayments, urlExportEl);
 btnDist.onclick   = () => runTask(runDistribution, urlEl);
 btnMail.onclick   = () => runTask(prepareMailing, {value: PREP_URL});
 btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
+btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
@@ -379,6 +395,47 @@ async function prepareMailingStop(){
             + "Якщо оплата вже була здійснена — прохання повідомити про це.\n"
             + "Підкажіть, будь ласка, коли зможете здійснити оплату?";
   return mailingPrep(MSG, "призупинення");
+}
+
+// ── ПРОСТАВИТИ СТАТУС ОПЛАТ зі списку імен. Фіксований лист «Бот для зп» (Data, gid 0):
+//   знаходимо кожне ім'я у стовпці A і пишемо задане значення у вказаний стовпець (напр. V).
+//   Пошук: без урахування регістру/емодзі та початкового префікса «В1/В2…».
+async function setStatusByNames(){
+  const enc = encodeURIComponent;
+  const qS = (t, a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
+  const col = String(stColEl.value || "").toUpperCase().replace(/[^A-Z]/g,"");
+  const value = String(stValEl.value ?? "").trim();
+  const lines = String(stNamesEl.value || "").split("\n").map(s => s.trim()).filter(Boolean);
+  if(!col){ setStatus("❌ Вкажи стовпець (напр. V).","err"); return; }
+  if(value === ""){ setStatus("❌ Вкажи значення (напр. 1).","err"); return; }
+  if(!lines.length){ setStatus("❌ Встав список імен (по одному в рядок).","err"); return; }
+
+  // ключ: прибираємо початковий префікс «В1/В2…» (кирилична В або латинська B) і лишаємо літери+цифри
+  const key = s => String(s == null ? "" : s)
+      .replace(/^[ВвBb]\s*\d+\s*/, "")
+      .toLowerCase().replace(/[^0-9a-zа-яёіїєґ]+/g, "");
+  const want = new Map();                      // ключ → оригінальне введене ім'я
+  lines.forEach(n => { const k = key(n); if(k) want.set(k, n); });
+
+  setStatus('<span class="spin"></span>Шукаю партнерів у листі «Бот для зп»…');
+  const meta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title,index)");
+  const sh = meta.sheets.find(s => s.properties.sheetId === PAY_SOURCE_GID)
+          || meta.sheets.find(s => s.properties.index === 0) || meta.sheets[0];
+  const title = sh.properties.title;
+  const got = await apiX(PAY_SOURCE_SID, "GET", `/values:batchGet?ranges=${enc(qS(title,"A3:A"))}`);
+  const acol = (got.valueRanges[0].values || []);
+  const data = [], matchedNames = [], matchedKeys = new Set();
+  for(let i=0;i<acol.length;i++){
+    const nm = (acol[i] && acol[i][0] != null) ? String(acol[i][0]).trim() : "";
+    if(!nm) continue;
+    const k = key(nm);
+    if(want.has(k)){ data.push({range: qS(title, `${col}${3+i}`), values:[[value]]}); matchedNames.push(nm); matchedKeys.add(k); }
+  }
+  if(data.length) await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data});
+  const notFound = [...want.entries()].filter(([k]) => !matchedKeys.has(k)).map(([,n]) => n);
+  const msg = `✅ Проставлено «${value}» у стовпці ${col}: ${data.length} рядкам.`
+            + (notFound.length ? ` <br>⚠️ НЕ знайдено у списку A (${notFound.length}): ${notFound.join(", ")} — впиши їх вручну або перевір написання.` : "");
+  setStatus(msg, notFound.length ? "err" : "ok");
 }
 
 async function exportPayments(){
