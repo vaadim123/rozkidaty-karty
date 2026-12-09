@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v77 · «Збір даних для ЗП»: + крок 5 (A2=3 запуск парсингу, очікування A2→0)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v78 · «Збір даних для ЗП»: + крок 6 (копія листа → доступ за посиланням → Telegram)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -131,6 +131,11 @@
         <div><label for="date_from">Дата від</label><input id="date_from" type="date"></div>
         <div><label for="date_to">Дата до</label><input id="date_to" type="date"></div>
       </div>
+      <div class="hint">Telegram «бот асистент» для авто-відправки посилання (токен зберігається лише у твоєму браузері):</div>
+      <div class="row2">
+        <div><label for="tg_token">Bot token</label><input id="tg_token" placeholder="123456:ABC-..."></div>
+        <div><label for="tg_chat">Chat id</label><input id="tg_chat" placeholder="напр. 123456789"></div>
+      </div>
       <button id="run_period">Збір даних для ЗП</button>
     </div>
 
@@ -156,7 +161,7 @@
   </main>
 
 <script>
-const SCOPE = "openid email https://www.googleapis.com/auth/spreadsheets";
+const SCOPE = "openid email https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file";
 const DEFAULT_URL = "https://docs.google.com/spreadsheets/d/1WER4lgVgsS4r-KuTiaai0EOJalc-WZbeYl4EoK0yi0M";
 const DEFAULT_CLIENT = "140970324173-ib8nvcgui6k58r3tequh9f340ah6jqml.apps.googleusercontent.com";
 const SHEET = "Розкидати карти";
@@ -175,6 +180,11 @@ const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → гр�
 const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period");
 const stNamesEl = $("st_names"), stColEl = $("st_col"), stValEl = $("st_val");
 const dateFromEl = $("date_from"), dateToEl = $("date_to");
+const tgTokenEl = $("tg_token"), tgChatEl = $("tg_chat");
+tgTokenEl.value = localStorage.getItem("gtg_token") || "";
+tgChatEl.value = localStorage.getItem("gtg_chat") || "";
+tgTokenEl.oninput = () => localStorage.setItem("gtg_token", tgTokenEl.value.trim());
+tgChatEl.oninput = () => localStorage.setItem("gtg_chat", tgChatEl.value.trim());
 const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod];
 
 // Дефолтні дати періоду за датою входу: 1-15 → весь попередній місяць; 16-31 → поточний 1..25
@@ -534,7 +544,42 @@ async function collectForSalary(){
     if(!done){ setStatus(`⚠️ Збір зроблено, клієнтів перенесено: ${rows.length}. Але парсинг НЕ завершився за 5 хв (A2 ще не 0). Крок копіювання/посилання (6) не виконував — перевір і запусти пізніше.`, "err"); return; }
   }
 
-  setStatus(`✅ Збір даних для ЗП + парсинг готові. Очищено «${clearTitle}» (окрім A1) та «${zpTitle}». Період G2 ${dFrom} → H2 ${dTo}. Клієнтів: ${rows.length}. Парсинг завершено (A2=0). Крок 6 (копія+посилання в бот) — буде додано.`, "ok");
+  // 6) копія листа gid=400339283 у НОВУ таблицю → доступ «усім за посиланням: перегляд» → посилання в Telegram
+  setStatus('<span class="spin"></span>Крок 6: роблю копію листа й посилання…');
+  const fmtD = iso => { const p = String(iso).split("-"); return p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : iso; };
+  const caption = `Парсинг даних за ${fmtD(dFrom)} — ${fmtD(dTo)}`;
+  // нова таблиця
+  const cr = await fetch("https://sheets.googleapis.com/v4/spreadsheets", {method:"POST",
+    headers:{Authorization:"Bearer "+accessToken, "Content-Type":"application/json"},
+    body: JSON.stringify({properties:{title:`ЗП парсинг ${fmtD(dFrom)}-${fmtD(dTo)}`}})});
+  if(!cr.ok) throw new Error("Не вдалось створити таблицю: " + cr.status + " " + (await cr.text()).slice(0,200));
+  const created = await cr.json();
+  const newId = created.spreadsheetId, firstSheetId = created.sheets[0].properties.sheetId;
+  // копіюємо лист gid=400339283 у нову таблицю
+  await apiX(PAY_SOURCE_SID, "POST", `/sheets/${shClear.properties.sheetId}:copyTo`, {destinationSpreadsheetId:newId});
+  // видаляємо дефолтний порожній лист
+  try { await apiX(newId, "POST", ":batchUpdate", {requests:[{deleteSheet:{sheetId:firstSheetId}}]}); } catch(e){}
+  // доступ: усім за посиланням — перегляд (Drive API, потрібен scope drive.file + увімкнений Drive API)
+  let shareNote = "";
+  const pr = await fetch(`https://www.googleapis.com/drive/v3/files/${newId}/permissions`, {method:"POST",
+    headers:{Authorization:"Bearer "+accessToken, "Content-Type":"application/json"},
+    body: JSON.stringify({role:"reader", type:"anyone"})});
+  if(!pr.ok) shareNote = ` ⚠️ Доступ не виставив (${pr.status}) — увімкни Drive API і дай дозвіл Drive при вході; поки відкрий доступ вручну.`;
+  const link = `https://docs.google.com/spreadsheets/d/${newId}`;
+  // відправка в Telegram «бот асистент»
+  const tgTok = (tgTokenEl.value||"").trim(), tgChat = (tgChatEl.value||"").trim();
+  let tgNote = "";
+  if(tgTok && tgChat){
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${tgTok}/sendMessage`, {method:"POST",
+        headers:{"Content-Type":"application/json"}, body: JSON.stringify({chat_id:tgChat, text: caption + "\n" + link})});
+      const j = await r.json().catch(()=>({}));
+      tgNote = j.ok ? " Надіслано в Telegram ✅." : ` ⚠️ Telegram не надіслав: ${(j&&j.description)||r.status}.`;
+    } catch(e){ tgNote = ` ⚠️ Telegram помилка: ${e.message}.`; }
+  } else {
+    tgNote = " (Telegram токен/chat не вказані — не надсилав; посилання нижче.)";
+  }
+  setStatus(`✅ Збір даних для ЗП готово. Клієнтів: ${rows.length}. Період ${fmtD(dFrom)}–${fmtD(dTo)}. Копія: <a href="${link}" target="_blank" style="color:var(--accent)">${link}</a> — «${caption}».${shareNote}${tgNote}`, shareNote || tgNote.includes("⚠️") ? "err" : "ok");
 }
 
 async function exportPayments(){
