@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v82 · «Збір даних для ЗП»: фоновий нагляд за парсингом кожні 20 хв + оновлення токена</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v83 · прибрано фонове оновлення токена (popup) + кнопка «Опублікувати копію ЗП» (крок 6 вручну)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -132,6 +132,8 @@
         <div><label for="date_to">Дата до</label><input id="date_to" type="date"></div>
       </div>
       <button id="run_period">Збір даних для ЗП</button>
+      <div class="hint">Якщо парсинг довгий і авто-нагляд не спрацював — натисни це, коли парсинг завершиться (A2=0): зробить копію й надішле посилання.</div>
+      <button id="run_publish">Опублікувати копію ЗП</button>
     </div>
 
     <div id="status" class="status"></div>
@@ -172,14 +174,14 @@ const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → грн)
-const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period");
+const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period"), btnPublish = $("run_publish");
 const stNamesEl = $("st_names"), stColEl = $("st_col"), stValEl = $("st_val");
 const dateFromEl = $("date_from"), dateToEl = $("date_to");
 // Telegram «бот асистент» (зашито в код): токен, chat_id групи, thread теми «Інше»
 const TG_TOKEN = "7517945891:AAHMs7WoN31sQTJogw9JmdxZNA1giZpJdNY";
 const TG_CHAT = "-1004384247602";
 const TG_THREAD = "42";
-const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod];
+const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod, btnPublish];
 
 // Дефолтні дати періоду за датою входу: 1-15 → весь попередній місяць; 16-31 → поточний 1..25
 (function(){
@@ -280,6 +282,7 @@ btnMail.onclick   = () => runTask(prepareMailing, {value: PREP_URL});
 btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
 btnPeriod.onclick = () => runTask(collectForSalary, {value: PREP_URL});
+btnPublish.onclick = () => runTask(manualPublish, {value: PREP_URL});
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
@@ -556,10 +559,12 @@ async function watchParsing(dataTitle, dFrom, dTo, srcSheetGid, gen){
     if(gen !== watchGen) return;                          // новий запуск скасував цей нагляд
     let done = false;
     try {
-      try { await refreshToken(); } catch(_){}            // оновлюємо токен
       const g = await apiX(PAY_SOURCE_SID, "GET", `/values/${enc(qS(dataTitle,"A2"))}?valueRenderOption=UNFORMATTED_VALUE`);
       done = Number(((g.values||[])[0]||[])[0]) === 0;
-    } catch(e){ say(`⚠️ Нагляд: не зміг перевірити A2 (${e.message}). Спробую ще за 20 хв.`, "err", false); continue; }
+    } catch(e){
+      if(/\b401\b/.test(e.message||"")){ say("⚠️ Токен входу протух під час нагляду. Коли парсинг завершиться — натисни «Опублікувати копію ЗП».", "err", true); return; }
+      say(`⚠️ Нагляд: не зміг перевірити A2 (${e.message}). Спробую ще за 20 хв.`, "err", false); continue;
+    }
     if(done){
       try { await publishZPCopy(dFrom, dTo, srcSheetGid); }
       catch(e){ say("❌ Парсинг завершено, але копію/посилання зробити не вдалось: " + (e && e.message ? e.message : e), "err", true); }
@@ -602,6 +607,25 @@ async function publishZPCopy(dFrom, dTo, srcSheetGid){
   const plain = `✅ Парсинг завершено. Копія: ${link} — «${caption}».${shareNote}${tgNote}`;
   setStatus(`✅ Парсинг завершено. Копія: <a href="${link}" target="_blank" style="color:var(--accent)">${link}</a> — «${caption}».${shareNote}${tgNote}`, (shareNote || tgNote.includes("⚠️")) ? "err" : "ok");
   try { alert(plain); } catch(_){}
+}
+
+// Крок 6 ВРУЧНУ: натискаєш, коли парсинг завершено — робить копію + доступ + Telegram (свіжий токен через клік).
+async function manualPublish(){
+  const enc = encodeURIComponent;
+  const qS = (t,a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
+  const dFrom = dateFromEl.value, dTo = dateToEl.value;
+  if(!dFrom || !dTo){ setStatus("❌ Вкажи дати від/до.","err"); return; }
+  watchGen++;   // скасовуємо будь-який фоновий нагляд, щоб не було подвійної копії
+  setStatus('<span class="spin"></span>Перевіряю, що парсинг завершено…');
+  const meta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title)");
+  const dataSh = meta.sheets.find(s => s.properties.sheetId === 0) || meta.sheets.find(s => s.properties.title === "Data");
+  if(dataSh){
+    const g = await apiX(PAY_SOURCE_SID, "GET", `/values/${enc(qS(dataSh.properties.title,"A2"))}?valueRenderOption=UNFORMATTED_VALUE`);
+    const v = ((g.values||[])[0]||[])[0];
+    if(Number(v) !== 0){ const m = `⚠️ Парсинг ще НЕ завершено (A2=${v}). Зачекай, поки стане 0, і натисни знову.`; setStatus(m,"err"); try{alert(m);}catch(_){} return; }
+  }
+  try { await publishZPCopy(dFrom, dTo, GID_BOTCLEAR); }
+  catch(e){ const m = "❌ Публікація копії: " + (e && e.message ? e.message : e); setStatus(m,"err"); try{alert(m);}catch(_){} throw e; }
 }
 
 async function exportPayments(){
