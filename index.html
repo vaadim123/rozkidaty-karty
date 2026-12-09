@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v80 · Telegram-дані (токен/chat/тема) зашито в код, поля з UI прибрано</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v81 · «Збір даних для ЗП»: alert-вікно з результатом/помилкою (діагностика)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -474,6 +474,8 @@ async function collectForSalary(){
   const qS = (t, a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
   const dFrom = dateFromEl.value, dTo = dateToEl.value;
   if(!dFrom || !dTo){ setStatus("❌ Вкажи дати від/до.","err"); return; }
+  const report = (m, cls) => { setStatus(m, cls); try { alert(String(m).replace(/<[^>]*>/g, "")); } catch(_){} };
+  try {
 
   setStatus('<span class="spin"></span>Збір даних для ЗП: готую листи…');
   const botMeta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title,gridProperties)");
@@ -535,7 +537,7 @@ async function collectForSalary(){
       const v = ((g.values||[])[0]||[])[0];
       if(Number(v) === 0){ done = true; break; }
     }
-    if(!done){ setStatus(`⚠️ Збір зроблено, клієнтів перенесено: ${rows.length}. Але парсинг НЕ завершився за 5 хв (A2 ще не 0). Крок копіювання/посилання (6) не виконував — перевір і запусти пізніше.`, "err"); return; }
+    if(!done){ report(`⚠️ Збір зроблено, клієнтів перенесено: ${rows.length}. Але парсинг НЕ завершився за 5 хв (A2 ще не 0). Крок копіювання/посилання (6) не виконував — перевір і запусти пізніше.`, "err"); return; }
   }
 
   // 6) копія листа gid=400339283 у НОВУ таблицю → доступ «усім за посиланням: перегляд» → посилання в Telegram
@@ -575,7 +577,9 @@ async function collectForSalary(){
   } else {
     tgNote = " (Telegram токен/chat не вказані — не надсилав; посилання нижче.)";
   }
-  setStatus(`✅ Збір даних для ЗП готово. Клієнтів: ${rows.length}. Період ${fmtD(dFrom)}–${fmtD(dTo)}. Копія: <a href="${link}" target="_blank" style="color:var(--accent)">${link}</a> — «${caption}».${shareNote}${tgNote}`, shareNote || tgNote.includes("⚠️") ? "err" : "ok");
+  report(`✅ Збір даних для ЗП готово. Клієнтів: ${rows.length}. Період ${fmtD(dFrom)}–${fmtD(dTo)}. Копія: <a href="${link}" target="_blank" style="color:var(--accent)">${link}</a> — «${caption}».${shareNote}${tgNote}`, shareNote || tgNote.includes("⚠️") ? "err" : "ok");
+
+  } catch(e){ report("❌ Збір даних для ЗП — помилка: " + (e && e.message ? e.message : e), "err"); throw e; }
 }
 
 async function exportPayments(){
