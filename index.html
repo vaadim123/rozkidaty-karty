@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v75 · кнопку періоду названо «Збір даних для ЗП»</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v76 · «Збір даних для ЗП»: чистка gid=400339283 + ЗП, дати G2/H2, перенос клієнтів із «Помічник Вадим», галочки</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -275,7 +275,7 @@ btnDist.onclick   = () => runTask(runDistribution, urlEl);
 btnMail.onclick   = () => runTask(prepareMailing, {value: PREP_URL});
 btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
-btnPeriod.onclick = () => setStatus(`Обраний період: ${dateFromEl.value} → ${dateToEl.value}. Ця кнопка поки без дії — скажи, що вона має робити, і я допишу.`, "ok");
+btnPeriod.onclick = () => runTask(collectForSalary, {value: PREP_URL});
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
@@ -456,6 +456,67 @@ async function setStatusByNames(){
   const msg = `✅ Проставлено «${value}» у стовпці ${col}: ${data.length} рядкам.`
             + (notFound.length ? ` <br>⚠️ НЕ знайдено у списку A (${notFound.length}): ${notFound.join(", ")} — впиши їх вручну або перевір написання.` : "");
   setStatus(msg, notFound.length ? "err" : "ok");
+}
+
+// ── ЗБІР ДАНИХ ДЛЯ ЗП. Кілька таблиць:
+//   1) лист gid=400339283 (у «Бот для зп») — очищаємо весь, окрім A1.
+//   2) лист «ЗП» gid=1303683218 — очищаємо B3:E, I3:I, знімаємо галочки (F3:F); дата від→G2, дата до→H2.
+//   3) з «Помічник Вадим» лист gid=393122138 (B=ім'я, C/D/E=посилання) → у «ЗП» B3:E.
+//   4) ставимо галочки (F=TRUE) навпроти всіх перенесених клієнтів (поле-чекбокс).
+const SID_HELPER = "1inW0M1cjCBIPN2adlV6gWfQKO09oblqI06fNQCklfYE";  // «Помічник Вадим»
+const GID_BOTCLEAR = 400339283, GID_ZP = 1303683218, GID_SRC = 393122138;
+async function collectForSalary(){
+  const enc = encodeURIComponent;
+  const qS = (t, a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
+  const dFrom = dateFromEl.value, dTo = dateToEl.value;
+  if(!dFrom || !dTo){ setStatus("❌ Вкажи дати від/до.","err"); return; }
+
+  setStatus('<span class="spin"></span>Збір даних для ЗП: готую листи…');
+  const botMeta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title,gridProperties)");
+  const shClear = botMeta.sheets.find(s => s.properties.sheetId === GID_BOTCLEAR);
+  const shZP = botMeta.sheets.find(s => s.properties.sheetId === GID_ZP);
+  if(!shClear) throw new Error("Не знайшов лист gid=" + GID_BOTCLEAR + " у «Бот для зп»");
+  if(!shZP) throw new Error("Не знайшов лист ЗП gid=" + GID_ZP);
+  const clearTitle = shClear.properties.title, zpTitle = shZP.properties.title, zpId = shZP.properties.sheetId;
+  const cCols = (shClear.properties.gridProperties && shClear.properties.gridProperties.columnCount) || 26;
+
+  // 1) очищаємо лист gid=400339283 повністю, окрім A1
+  await apiX(PAY_SOURCE_SID, "POST", "/values:batchClear",
+    {ranges:[qS(clearTitle,"A2:A"), qS(clearTitle, "B:" + colLetter(cCols))]});
+
+  // 2) ЗП: очищаємо B3:E, I3:I, знімаємо галочки F3:F; дати у G2/H2
+  await apiX(PAY_SOURCE_SID, "POST", "/values:batchClear",
+    {ranges:[qS(zpTitle,"B3:E"), qS(zpTitle,"I3:I"), qS(zpTitle,"F3:F")]});
+  await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data:[
+    {range: qS(zpTitle,"G2"), values:[[dFrom]]},
+    {range: qS(zpTitle,"H2"), values:[[dTo]]}
+  ]});
+
+  // 3) джерело gid=393122138 (B=ім'я, C/D/E=посилання), рядки 3+ → ЗП B3:E
+  const hMeta = await apiX(SID_HELPER, "GET", "?fields=sheets.properties(sheetId,title)");
+  const shSrc = hMeta.sheets.find(s => s.properties.sheetId === GID_SRC);
+  if(!shSrc) throw new Error("Не знайшов лист-джерело gid=" + GID_SRC + " у «Помічник Вадим»");
+  const srcTitle = shSrc.properties.title;
+  const srcGot = await apiX(SID_HELPER, "GET", `/values:batchGet?ranges=${enc(qS(srcTitle,"B3:E"))}&valueRenderOption=UNFORMATTED_VALUE`);
+  const srcRows = (srcGot.valueRanges[0].values || []);
+  let lastN = 0;
+  for(let i=0;i<srcRows.length;i++){ const b = srcRows[i] && srcRows[i][0]; if(b != null && String(b).trim() !== "") lastN = i+1; }
+  const rows = srcRows.slice(0, lastN).map(r => [r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? ""]);
+
+  if(rows.length){
+    const endRow = 2 + rows.length;
+    await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate", {valueInputOption:"RAW", data:[
+      {range: qS(zpTitle,`B3:E${endRow}`), values: rows},
+      {range: qS(zpTitle,`F3:F${endRow}`), values: rows.map(() => [true])}      // 4) галочки TRUE
+    ]});
+    // робимо F полем-чекбоксом (TRUE/FALSE) навпроти всіх клієнтів
+    await apiX(PAY_SOURCE_SID, "POST", ":batchUpdate", {requests:[{ setDataValidation:{
+      range:{sheetId:zpId, startRowIndex:2, endRowIndex:endRow, startColumnIndex:5, endColumnIndex:6},
+      rule:{condition:{type:"BOOLEAN"}, strict:true, showCustomUi:true}
+    }}]});
+  }
+
+  setStatus(`✅ Збір даних для ЗП готово. Очищено «${clearTitle}» (окрім A1) та «${zpTitle}» (B3:E, I3, галочки). Період у ЗП: G2 ${dFrom} → H2 ${dTo}. Перенесено клієнтів із «${srcTitle}»: ${rows.length}; галочки проставлено.`, "ok");
 }
 
 async function exportPayments(){
