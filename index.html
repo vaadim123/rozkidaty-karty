@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v86 · повернув кнопку «Опублікувати копію ЗП» (для вже готового парсингу, без перезапуску)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v87 · «Збір даних для ЗП» лише запускає парсинг; копію+посилання робить Apps Script</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -132,8 +132,6 @@
         <div><label for="date_to">Дата до</label><input id="date_to" type="date"></div>
       </div>
       <button id="run_period">Збір даних для ЗП</button>
-      <div class="hint">Якщо парсинг уже завершено (A2=0), а посилання не прийшло — натисни це: зробить копію й надішле посилання, НЕ запускаючи парсинг заново.</div>
-      <button id="run_publish">Опублікувати копію ЗП (вже готовий парсинг)</button>
     </div>
 
     <div id="status" class="status"></div>
@@ -158,7 +156,7 @@
   </main>
 
 <script>
-const SCOPE = "openid email https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file";
+const SCOPE = "openid email https://www.googleapis.com/auth/spreadsheets";
 const DEFAULT_URL = "https://docs.google.com/spreadsheets/d/1WER4lgVgsS4r-KuTiaai0EOJalc-WZbeYl4EoK0yi0M";
 const DEFAULT_CLIENT = "140970324173-ib8nvcgui6k58r3tequh9f340ah6jqml.apps.googleusercontent.com";
 const SHEET = "Розкидати карти";
@@ -174,14 +172,10 @@ const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → грн)
-const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period"), btnPublish = $("run_publish");
+const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period");
 const stNamesEl = $("st_names"), stColEl = $("st_col"), stValEl = $("st_val");
 const dateFromEl = $("date_from"), dateToEl = $("date_to");
-// Telegram «бот асистент» (зашито в код): токен, chat_id групи, thread теми «Інше»
-const TG_TOKEN = "7517945891:AAHMs7WoN31sQTJogw9JmdxZNA1giZpJdNY";
-const TG_CHAT = "-1004384247602";
-const TG_THREAD = "42";
-const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod, btnPublish];
+const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod];
 
 // Дефолтні дати періоду за датою входу: 1-15 → весь попередній місяць; 16-31 → поточний 1..25
 (function(){
@@ -282,7 +276,6 @@ btnMail.onclick   = () => runTask(prepareMailing, {value: PREP_URL});
 btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
 btnPeriod.onclick = () => runTask(collectForSalary, {value: PREP_URL});
-btnPublish.onclick = () => runTask(manualPublish, {value: PREP_URL});
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
@@ -472,22 +465,6 @@ async function setStatusByNames(){
 //   4) ставимо галочки (F=TRUE) навпроти всіх перенесених клієнтів (поле-чекбокс).
 const SID_HELPER = "1inW0M1cjCBIPN2adlV6gWfQKO09oblqI06fNQCklfYE";  // «Помічник Вадим»
 const GID_BOTCLEAR = 400339283, GID_ZP = 1303683218, GID_SRC = 393122138;
-let watchGen = 0;   // покоління фонового нагляду (новий запуск скасовує попередній)
-// ТИХЕ оновлення OAuth-токена (за годину протухає) — для довгого фонового нагляду.
-// Ніколи не кидає помилку й не показує «Вхід скасовано»: тимчасово перехоплює обидва колбеки.
-function silentRefresh(){
-  return new Promise((resolve) => {
-    if(typeof google === "undefined" || !tokenClient){ resolve(false); return; }
-    let settled = false;
-    const fin = (ok, tok) => { if(settled) return; settled = true; if(ok && tok) accessToken = tok; resolve(ok); };
-    try {
-      tokenClient.callback = (resp) => fin(!!(resp && resp.access_token), resp && resp.access_token);
-      tokenClient.error_callback = () => fin(false);
-      tokenClient.requestAccessToken({prompt: ""});   // тихо, через приховану сесію (без popup, якщо згоду вже дано)
-      setTimeout(() => fin(false), 15000);            // страховка від зависання
-    } catch(e){ fin(false); }
-  });
-}
 async function collectForSalary(){
   const enc = encodeURIComponent;
   const qS = (t, a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
@@ -541,99 +518,16 @@ async function collectForSalary(){
     }}]});
   }
 
-  // 5) запуск парсингу: Data (gid 0) A2 = 3. Далі — ФОНОВИЙ нагляд кожні 20 хв (кнопки не блокуються).
+  // 5) запуск парсингу: Data (gid 0) A2 = 3. Копію/доступ/Telegram робить Apps Script по завершенні парсингу.
   const dataSh = botMeta.sheets.find(s => s.properties.sheetId === 0)
               || botMeta.sheets.find(s => s.properties.title === "Data");
-  if(!dataSh){ report(`✅ Збір зроблено, клієнтів: ${rows.length}. Лист Data (gid 0) не знайдено — парсинг не запускав.`, "ok"); return; }
-  const dataTitle = dataSh.properties.title;
-  await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate",
-    {valueInputOption:"USER_ENTERED", data:[{range: qS(dataTitle,"A2"), values:[[3]]}]});
-  const myGen = ++watchGen;
-  report(`✅ Збір зроблено, клієнтів перенесено: ${rows.length}. Парсинг запущено (A2=3). Перевірятиму кожні 20 хв у фоні; щойно завершиться (A2=0) — зроблю копію й надішлю посилання в Telegram. НЕ закривай цю вкладку.`, "ok");
-  watchParsing(dataTitle, dFrom, dTo, shClear.properties.sheetId, myGen);   // фон, без await
+  if(dataSh){
+    await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate",
+      {valueInputOption:"USER_ENTERED", data:[{range: qS(dataSh.properties.title,"A2"), values:[[3]]}]});
+  }
+  report(`✅ Збір даних для ЗП готово. Клієнтів перенесено: ${rows.length}. Період ${dFrom}–${dTo}. Парсинг запущено (A2=3). Копію й посилання в Telegram зробить скрипт парсингу (Apps Script) по завершенні.`, "ok");
 
   } catch(e){ report("❌ Збір даних для ЗП — помилка: " + (e && e.message ? e.message : e), "err"); throw e; }
-}
-
-// Фоновий нагляд за парсингом: кожні 20 хв перевіряємо A2; щойно 0 — робимо копію й надсилаємо посилання.
-async function watchParsing(dataTitle, dFrom, dTo, srcSheetGid, gen){
-  const enc = encodeURIComponent;
-  const qS = (t,a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
-  const say = (m, cls, pop) => { setStatus(m, cls); if(pop){ try{ alert(String(m).replace(/<[^>]*>/g,"")); }catch(_){} } };
-  const MAX = 24;   // ~8 годин при 20 хв
-  for(let i=1;i<=MAX;i++){
-    await new Promise(r => setTimeout(r, 20*60*1000));   // 20 хв
-    if(gen !== watchGen) return;                          // новий запуск скасував цей нагляд
-    let done = false;
-    try {
-      await silentRefresh();   // тихо оновлюємо токен (за годину протухає; потрібна разова згода + дозвіл popup)
-      const g = await apiX(PAY_SOURCE_SID, "GET", `/values/${enc(qS(dataTitle,"A2"))}?valueRenderOption=UNFORMATTED_VALUE`);
-      done = Number(((g.values||[])[0]||[])[0]) === 0;
-    } catch(e){
-      if(/\b401\b/.test(e.message||"")){ say("⚠️ Токен входу протух і тихо оновитись не зміг (браузер міг заблокувати). Натисни «Збір даних для ЗП» ще раз, коли парсинг завершиться.", "err", true); return; }
-      say(`⚠️ Нагляд: не зміг перевірити A2 (${e.message}). Спробую ще за 20 хв.`, "err", false); continue;
-    }
-    if(done){
-      try { await publishZPCopy(dFrom, dTo, srcSheetGid); }
-      catch(e){ say("❌ Парсинг завершено, але копію/посилання зробити не вдалось: " + (e && e.message ? e.message : e), "err", true); }
-      return;
-    }
-    say(`<span class="spin"></span>Парсинг ще триває (перевірка ${i}/${MAX}). Наступна за 20 хв…`, "ok", false);
-  }
-  say("⚠️ Парсинг не завершився за ~8 год. Копію не робив. Перевір A2 і запусти «Збір даних для ЗП» ще раз.", "err", true);
-}
-
-// Крок 6: копія листа → доступ «усім за посиланням» → посилання в Telegram.
-async function publishZPCopy(dFrom, dTo, srcSheetGid){
-  const fmtD = iso => { const p = String(iso).split("-"); return p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : iso; };
-  const caption = `Парсинг даних за ${fmtD(dFrom)} — ${fmtD(dTo)}`;
-  const cr = await fetch("https://sheets.googleapis.com/v4/spreadsheets", {method:"POST",
-    headers:{Authorization:"Bearer "+accessToken, "Content-Type":"application/json"},
-    body: JSON.stringify({properties:{title:`ЗП парсинг ${fmtD(dFrom)}-${fmtD(dTo)}`}})});
-  if(!cr.ok) throw new Error("створення таблиці: " + cr.status + " " + (await cr.text()).slice(0,200));
-  const created = await cr.json();
-  const newId = created.spreadsheetId, firstSheetId = created.sheets[0].properties.sheetId;
-  await apiX(PAY_SOURCE_SID, "POST", `/sheets/${srcSheetGid}:copyTo`, {destinationSpreadsheetId:newId});
-  try { await apiX(newId, "POST", ":batchUpdate", {requests:[{deleteSheet:{sheetId:firstSheetId}}]}); } catch(e){}
-  let shareNote = "";
-  const pr = await fetch(`https://www.googleapis.com/drive/v3/files/${newId}/permissions`, {method:"POST",
-    headers:{Authorization:"Bearer "+accessToken, "Content-Type":"application/json"},
-    body: JSON.stringify({role:"reader", type:"anyone"})});
-  if(!pr.ok) shareNote = ` ⚠️ Доступ не виставив (${pr.status}) — увімкни Drive API і дай дозвіл Drive; поки відкрий доступ вручну.`;
-  const link = `https://docs.google.com/spreadsheets/d/${newId}`;
-  let tgNote = "";
-  if(TG_TOKEN && TG_CHAT){
-    try {
-      const tgBody = {chat_id: TG_CHAT, text: caption + "\n" + link};
-      if(TG_THREAD) tgBody.message_thread_id = Number(TG_THREAD);
-      const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {method:"POST",
-        headers:{"Content-Type":"application/json"}, body: JSON.stringify(tgBody)});
-      const j = await r.json().catch(()=>({}));
-      tgNote = j.ok ? " Надіслано в Telegram ✅." : ` ⚠️ Telegram не надіслав: ${(j&&j.description)||r.status}.`;
-    } catch(e){ tgNote = ` ⚠️ Telegram помилка: ${e.message}.`; }
-  }
-  const plain = `✅ Парсинг завершено. Копія: ${link} — «${caption}».${shareNote}${tgNote}`;
-  setStatus(`✅ Парсинг завершено. Копія: <a href="${link}" target="_blank" style="color:var(--accent)">${link}</a> — «${caption}».${shareNote}${tgNote}`, (shareNote || tgNote.includes("⚠️")) ? "err" : "ok");
-  try { alert(plain); } catch(_){}
-}
-
-// Крок 6 ВРУЧНУ: натискаєш, коли парсинг уже завершено (A2=0) — робить копію + доступ + Telegram (свіжий токен через клік).
-async function manualPublish(){
-  const enc = encodeURIComponent;
-  const qS = (t,a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
-  const dFrom = dateFromEl.value, dTo = dateToEl.value;
-  if(!dFrom || !dTo){ setStatus("❌ Вкажи дати від/до.","err"); return; }
-  watchGen++;   // скасовуємо будь-який фоновий нагляд, щоб не було подвійної копії
-  setStatus('<span class="spin"></span>Перевіряю, що парсинг завершено…');
-  const meta = await apiX(PAY_SOURCE_SID, "GET", "?fields=sheets.properties(sheetId,title)");
-  const dataSh = meta.sheets.find(s => s.properties.sheetId === 0) || meta.sheets.find(s => s.properties.title === "Data");
-  if(dataSh){
-    const g = await apiX(PAY_SOURCE_SID, "GET", `/values/${enc(qS(dataSh.properties.title,"A2"))}?valueRenderOption=UNFORMATTED_VALUE`);
-    const v = ((g.values||[])[0]||[])[0];
-    if(Number(v) !== 0){ const m = `⚠️ Парсинг ще НЕ завершено (A2=${v}). Зачекай, поки стане 0, і натисни знову.`; setStatus(m,"err"); try{alert(m);}catch(_){} return; }
-  }
-  try { await publishZPCopy(dFrom, dTo, GID_BOTCLEAR); }
-  catch(e){ const m = "❌ Публікація копії: " + (e && e.message ? e.message : e); setStatus(m,"err"); try{alert(m);}catch(_){} throw e; }
 }
 
 
