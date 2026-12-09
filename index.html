@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v79 · Telegram: поле «Тема (thread id)» для відправки в гілку форум-групи</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v80 · Telegram-дані (токен/chat/тема) зашито в код, поля з UI прибрано</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -131,12 +131,6 @@
         <div><label for="date_from">Дата від</label><input id="date_from" type="date"></div>
         <div><label for="date_to">Дата до</label><input id="date_to" type="date"></div>
       </div>
-      <div class="hint">Telegram «бот асистент» для авто-відправки посилання (токен зберігається лише у твоєму браузері). Для групи з темами вкажи ще id теми (гілка «Інше»):</div>
-      <div class="row2">
-        <div><label for="tg_token">Bot token</label><input id="tg_token" placeholder="123456:ABC-..."></div>
-        <div><label for="tg_chat">Chat id</label><input id="tg_chat" placeholder="напр. -1001234567890"></div>
-        <div><label for="tg_thread">Тема (thread id)</label><input id="tg_thread" placeholder="гілка «Інше», необов."></div>
-      </div>
       <button id="run_period">Збір даних для ЗП</button>
     </div>
 
@@ -181,13 +175,10 @@ const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → гр�
 const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period");
 const stNamesEl = $("st_names"), stColEl = $("st_col"), stValEl = $("st_val");
 const dateFromEl = $("date_from"), dateToEl = $("date_to");
-const tgTokenEl = $("tg_token"), tgChatEl = $("tg_chat"), tgThreadEl = $("tg_thread");
-tgTokenEl.value = localStorage.getItem("gtg_token") || "";
-tgChatEl.value = localStorage.getItem("gtg_chat") || "";
-tgThreadEl.value = localStorage.getItem("gtg_thread") || "";
-tgTokenEl.oninput = () => localStorage.setItem("gtg_token", tgTokenEl.value.trim());
-tgChatEl.oninput = () => localStorage.setItem("gtg_chat", tgChatEl.value.trim());
-tgThreadEl.oninput = () => localStorage.setItem("gtg_thread", tgThreadEl.value.trim());
+// Telegram «бот асистент» (зашито в код): токен, chat_id групи, thread теми «Інше»
+const TG_TOKEN = "7517945891:AAHMs7WoN31sQTJogw9JmdxZNA1giZpJdNY";
+const TG_CHAT = "-1004384247602";
+const TG_THREAD = "42";
 const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod];
 
 // Дефолтні дати періоду за датою входу: 1-15 → весь попередній місяць; 16-31 → поточний 1..25
@@ -570,7 +561,7 @@ async function collectForSalary(){
   if(!pr.ok) shareNote = ` ⚠️ Доступ не виставив (${pr.status}) — увімкни Drive API і дай дозвіл Drive при вході; поки відкрий доступ вручну.`;
   const link = `https://docs.google.com/spreadsheets/d/${newId}`;
   // відправка в Telegram «бот асистент»
-  const tgTok = (tgTokenEl.value||"").trim(), tgChat = (tgChatEl.value||"").trim(), tgThread = (tgThreadEl.value||"").trim();
+  const tgTok = TG_TOKEN, tgChat = TG_CHAT, tgThread = TG_THREAD;
   let tgNote = "";
   if(tgTok && tgChat){
     try {
