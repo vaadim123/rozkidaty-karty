@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v73 · кнопка «Проставити статус оплат зі списку» (ім'я → значення у стовпець, напр. V=1)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v74 · нова кнопка «Період» + 2 поля дат (від/до) з авто-дефолтом за датою входу</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -124,6 +124,14 @@
         <div><label for="st_val">Значення</label><input id="st_val" value="1" placeholder="1"></div>
       </div>
       <button id="run_status">Проставити у стовпець</button>
+
+      <div class="lbl">Період (нова кнопка)</div>
+      <div class="hint">Дати за замовчуванням ставляться автоматично за датою входу: <b>1–15 число</b> → весь попередній місяць (1 → останній день); <b>16–31</b> → поточний місяць 1 → 25. Можна змінити вручну.</div>
+      <div class="row2">
+        <div><label for="date_from">Дата від</label><input id="date_from" type="date"></div>
+        <div><label for="date_to">Дата до</label><input id="date_to" type="date"></div>
+      </div>
+      <button id="run_period">Запустити (крок із датами)</button>
     </div>
 
     <div id="status" class="status"></div>
@@ -164,9 +172,20 @@ const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → грн)
-const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status");
+const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period");
 const stNamesEl = $("st_names"), stColEl = $("st_col"), stValEl = $("st_val");
-const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus];
+const dateFromEl = $("date_from"), dateToEl = $("date_to");
+const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod];
+
+// Дефолтні дати періоду за датою входу: 1-15 → весь попередній місяць; 16-31 → поточний 1..25
+(function(){
+  const iso = dt => `${dt.getFullYear()}-${pad2(dt.getMonth()+1)}-${pad2(dt.getDate())}`;
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth();
+  let from, to;
+  if(now.getDate() <= 15){ from = new Date(y, m-1, 1); to = new Date(y, m, 0); }   // попередній місяць: 1 → останній день
+  else { from = new Date(y, m, 1); to = new Date(y, m, 25); }                        // поточний: 1 → 25
+  dateFromEl.value = iso(from); dateToEl.value = iso(to);
+})();
 const setBusy = b => allBtns.forEach(x => x.disabled = b);
 
 clientEl.value = localStorage.getItem("gclient") || DEFAULT_CLIENT;
@@ -256,6 +275,7 @@ btnDist.onclick   = () => runTask(runDistribution, urlEl);
 btnMail.onclick   = () => runTask(prepareMailing, {value: PREP_URL});
 btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
+btnPeriod.onclick = () => setStatus(`Обраний період: ${dateFromEl.value} → ${dateToEl.value}. Ця кнопка поки без дії — скажи, що вона має робити, і я допишу.`, "ok");
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
