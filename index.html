@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v76 · «Збір даних для ЗП»: чистка gid=400339283 + ЗП, дати G2/H2, перенос клієнтів із «Помічник Вадим», галочки</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v77 · «Збір даних для ЗП»: + крок 5 (A2=3 запуск парсингу, очікування A2→0)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -516,7 +516,25 @@ async function collectForSalary(){
     }}]});
   }
 
-  setStatus(`✅ Збір даних для ЗП готово. Очищено «${clearTitle}» (окрім A1) та «${zpTitle}» (B3:E, I3, галочки). Період у ЗП: G2 ${dFrom} → H2 ${dTo}. Перенесено клієнтів із «${srcTitle}»: ${rows.length}; галочки проставлено.`, "ok");
+  // 5) запуск парсингу: лист Data (gid 0) A2 = 3, чекаємо поки повернеться 0 (парсинг завершено)
+  const dataSh = botMeta.sheets.find(s => s.properties.sheetId === 0)
+              || botMeta.sheets.find(s => s.properties.title === "Data");
+  if(dataSh){
+    const dataTitle = dataSh.properties.title;
+    await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate",
+      {valueInputOption:"USER_ENTERED", data:[{range: qS(dataTitle,"A2"), values:[[3]]}]});
+    setStatus('<span class="spin"></span>Парсинг запущено (A2=3). Чекаю завершення (A2→0)…');
+    const deadline = Date.now() + 5*60*1000; let done = false;
+    while(Date.now() < deadline){
+      await new Promise(r => setTimeout(r, 5000));
+      const g = await apiX(PAY_SOURCE_SID, "GET", `/values/${enc(qS(dataTitle,"A2"))}?valueRenderOption=UNFORMATTED_VALUE`);
+      const v = ((g.values||[])[0]||[])[0];
+      if(Number(v) === 0){ done = true; break; }
+    }
+    if(!done){ setStatus(`⚠️ Збір зроблено, клієнтів перенесено: ${rows.length}. Але парсинг НЕ завершився за 5 хв (A2 ще не 0). Крок копіювання/посилання (6) не виконував — перевір і запусти пізніше.`, "err"); return; }
+  }
+
+  setStatus(`✅ Збір даних для ЗП + парсинг готові. Очищено «${clearTitle}» (окрім A1) та «${zpTitle}». Період G2 ${dFrom} → H2 ${dTo}. Клієнтів: ${rows.length}. Парсинг завершено (A2=0). Крок 6 (копія+посилання в бот) — буде додано.`, "ok");
 }
 
 async function exportPayments(){
