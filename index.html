@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v84 · одна кнопка «Збір даних для ЗП» (кнопку ручної публікації прибрано)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v85 · тихе оновлення токена в нагляді (підтримка довгого парсингу ~2 год, одна кнопка)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -470,12 +470,19 @@ async function setStatusByNames(){
 const SID_HELPER = "1inW0M1cjCBIPN2adlV6gWfQKO09oblqI06fNQCklfYE";  // «Помічник Вадим»
 const GID_BOTCLEAR = 400339283, GID_ZP = 1303683218, GID_SRC = 393122138;
 let watchGen = 0;   // покоління фонового нагляду (новий запуск скасовує попередній)
-// тихе оновлення OAuth-токена (за годину протухає) — для довгого фонового нагляду
-function refreshToken(){
-  return new Promise((resolve, reject) => {
-    if(typeof google === "undefined" || !tokenClient){ reject(new Error("нема токен-клієнта")); return; }
-    tokenClient.callback = (resp) => { if(resp && resp.access_token){ accessToken = resp.access_token; resolve(); } else reject(new Error((resp && resp.error) || "не вдалось оновити токен")); };
-    try { tokenClient.requestAccessToken({prompt:""}); } catch(e){ reject(e); }
+// ТИХЕ оновлення OAuth-токена (за годину протухає) — для довгого фонового нагляду.
+// Ніколи не кидає помилку й не показує «Вхід скасовано»: тимчасово перехоплює обидва колбеки.
+function silentRefresh(){
+  return new Promise((resolve) => {
+    if(typeof google === "undefined" || !tokenClient){ resolve(false); return; }
+    let settled = false;
+    const fin = (ok, tok) => { if(settled) return; settled = true; if(ok && tok) accessToken = tok; resolve(ok); };
+    try {
+      tokenClient.callback = (resp) => fin(!!(resp && resp.access_token), resp && resp.access_token);
+      tokenClient.error_callback = () => fin(false);
+      tokenClient.requestAccessToken({prompt: ""});   // тихо, через приховану сесію (без popup, якщо згоду вже дано)
+      setTimeout(() => fin(false), 15000);            // страховка від зависання
+    } catch(e){ fin(false); }
   });
 }
 async function collectForSalary(){
@@ -556,10 +563,11 @@ async function watchParsing(dataTitle, dFrom, dTo, srcSheetGid, gen){
     if(gen !== watchGen) return;                          // новий запуск скасував цей нагляд
     let done = false;
     try {
+      await silentRefresh();   // тихо оновлюємо токен (за годину протухає; потрібна разова згода + дозвіл popup)
       const g = await apiX(PAY_SOURCE_SID, "GET", `/values/${enc(qS(dataTitle,"A2"))}?valueRenderOption=UNFORMATTED_VALUE`);
       done = Number(((g.values||[])[0]||[])[0]) === 0;
     } catch(e){
-      if(/\b401\b/.test(e.message||"")){ say("⚠️ Токен входу протух під час нагляду (парсинг довший за ~годину). Натисни «Збір даних для ЗП» ще раз, коли парсинг завершиться.", "err", true); return; }
+      if(/\b401\b/.test(e.message||"")){ say("⚠️ Токен входу протух і тихо оновитись не зміг (браузер міг заблокувати). Натисни «Збір даних для ЗП» ще раз, коли парсинг завершиться.", "err", true); return; }
       say(`⚠️ Нагляд: не зміг перевірити A2 (${e.message}). Спробую ще за 20 хв.`, "err", false); continue;
     }
     if(done){
