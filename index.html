@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v98 · «Перевірити»: сервер тягне SalesDrive, звіряє, перевіряє замовлення (статус «Усі», місяць) → у A лише кандидати з замовленнями + посилання «Заявки»</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v99 · «Підготовка» питає підтвердження й робить копію листа Data; «Дата виставлення рахунку»; адреса попереднього розподілу не зберігається</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -100,7 +100,7 @@
       <input id="url_export" placeholder="https://docs.google.com/spreadsheets/d/...  (?gid=...)">
       <div class="hint">Адреса (попередній розподіл):</div>
       <input id="url_prelim" placeholder="https://docs.google.com/spreadsheets/d/...">
-      <div class="hint">Дата:</div>
+      <div class="hint">Дата виставлення рахунку:</div>
       <input id="pay_date" type="date">
       <div class="hint">Курс крипти (USDT → грн). Сума в USDT = округлення(грн ÷ курс).</div>
       <input id="rate_crypto" type="number" step="0.0001" inputmode="decimal" placeholder="Курс USDT → грн, напр. 42.0">
@@ -194,11 +194,10 @@ const setBusy = b => allBtns.forEach(x => x.disabled = b);
 
 clientEl.value = localStorage.getItem("gclient") || DEFAULT_CLIENT;
 urlEl.value = localStorage.getItem("gurl") || DEFAULT_URL;
-urlPrelimEl.value = localStorage.getItem("gurl_prelim") || "";
+urlPrelimEl.value = "";  // навмисно не зберігаємо: поле чисте при кожному оновленні сторінки
 dateEl.value = localStorage.getItem("gpay_date") || new Date().toISOString().slice(0,10);
 clientEl.oninput = () => localStorage.setItem("gclient", clientEl.value.trim());
 urlEl.oninput = () => localStorage.setItem("gurl", urlEl.value.trim());
-urlPrelimEl.oninput = () => localStorage.setItem("gurl_prelim", urlPrelimEl.value.trim());
 dateEl.oninput = () => localStorage.setItem("gpay_date", dateEl.value);
 rateCryptoEl.value = localStorage.getItem("grate_crypto") || "";
 rateCryptoEl.oninput = () => localStorage.setItem("grate_crypto", rateCryptoEl.value.trim());
@@ -273,7 +272,7 @@ function runTask(taskFn, urlInput){
 }
 
 const PREP_URL = "https://docs.google.com/spreadsheets/d/15oH9TaLn2WBwhYwB-HPIRyWLGrpmTcf3WIoA51dSo0Y/edit?gid=0";
-btnPrep.onclick   = () => runTask(prepareCalc, {value: PREP_URL});
+btnPrep.onclick   = () => { if(!confirm("«Підготовка до розрахунку» очистить дані (стовпці L/R/V з 4-го рядка) у листі «Бот для зп» (Data).\n\nСпершу буде зроблено копію листа Data в цю ж таблицю.\n\nПродовжити?")) return; runTask(prepareCalc, {value: PREP_URL}); };
 btnExport.onclick = () => runTask(exportPayments, urlExportEl);
 btnDist.onclick   = () => runTask(runDistribution, urlEl);
 btnMail.onclick   = () => runTask(prepareMailing, {value: PREP_URL});
@@ -309,6 +308,13 @@ async function prepareCalc(){
           || meta.sheets.find(s => s.properties.index === 0) || meta.sheets[0];
   const title = sh.properties.title, sheetId = sh.properties.sheetId;
 
+  // 0) БЕКАП: копія листа Data в цю ж таблицю (перед очищенням даних)
+  setStatus('<span class="spin"></span>Роблю копію листа «Data»…');
+  const bst = new Date();
+  const copyName = `Data копія ${pad2(bst.getDate())}.${pad2(bst.getMonth()+1)}.${bst.getFullYear()} ${pad2(bst.getHours())}:${pad2(bst.getMinutes())}`;
+  try { await apiX(PAY_SOURCE_SID, "POST", ":batchUpdate", {requests:[{duplicateSheet:{sourceSheetId: sheetId, newSheetName: copyName}}]}); }
+  catch(e){ throw new Error("Не вдалося зробити копію листа Data: " + e.message); }
+
   // 1) знімаємо базовий фільтр (якщо є)
   try { await apiX(PAY_SOURCE_SID, "POST", ":batchUpdate", {requests:[{clearBasicFilter:{sheetId}}]}); } catch(e){}
 
@@ -342,7 +348,7 @@ async function prepareCalc(){
   await apiX(PAY_SOURCE_SID, "POST", "/values:batchUpdate", {valueInputOption:"USER_ENTERED", data});
   // M2 не чіпаємо (за вказівкою).
 
-  setStatus(`✅ Підготовка готова. Період D3 ${d3} → E3 ${e3}; фільтр знято; очищено L/R/V (з 4-го рядка); «Только это» (ефект «A») — галочки лише де є ім'я партнера: ${checkedN}.`, "ok");
+  setStatus(`✅ Підготовка готова. Зроблено копію «${copyName}»; період D3 ${d3} → E3 ${e3}; фільтр знято; очищено L/R/V (з 4-го рядка); «Только это» (ефект «A») — галочки лише де є ім'я партнера: ${checkedN}.`, "ok");
 }
 
 // ── ПІДГОТОВКА ДО РОЗСИЛКИ (спільне ядро). Фіксований лист «Бот для зп» (Data, gid 0):
