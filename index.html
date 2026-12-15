@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v96 · перевірка клієнтів — одна кнопка: звіряє і наприкінці очищає G:N, щоб наступна вставка йшла в порожні рядки</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v97 · «Перевірити» повністю авто: сервер сам тягне SalesDrive → G, звіряє з нашим списком, відсутніх у A (нічого вставляти вручну)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -134,7 +134,7 @@
       <button id="run_period">Збір даних для ЗП</button>
 
       <div class="lbl">Перевірка: чи всі клієнти записані в список</div>
-      <div class="hint"><b>Одна кнопка.</b> Порядок: 1) встав свіжий список клієнтів із SalesDrive («Бази заявок») у стовпець <b>G</b> листа «Аркуш63» (з G1) — браузер сам SalesDrive відкрити не може; 2) натисни <b>«Перевірити»</b>. Кнопка по кроках: очищає старі дані (D, A), <b>C</b> ← наш список (лист «Клієнти КЦ (партнери)», B4↓), копіює <b>G → D</b>, формула <b>E</b> звіряє, відсутніх вписує у стовпець <b>A</b>, і <b>наприкінці очищає блок G:N</b> — щоб НАСТУПНОГО разу вставка йшла в порожні рядки (дані для звірки вже збережені в D). Службове сміття (тести, футер, «не обробляти/не телефонуємо») відсіюється. <b>Стовпець A — кандидати</b> (кого немає в списку), а не підтверджені замовлення: кожного перевір у CRM (замовлення за місяць, статус «Усі») і видали з A тих, у кого замовлень не було.</div>
+      <div class="hint"><b>Повністю автоматично — нічого вставляти вручну не треба.</b> Натисни <b>«Перевірити»</b>: сервер сам заходить у SalesDrive (через збережену сесію, <b>лише читання</b>), бере свіжий список «Бази заявок», пише його в <b>G</b>, звіряє з нашим списком «Клієнти КЦ (партнери)» (B4↓) і вписує відсутніх у стовпець <b>A</b> (службове сміття — тести, футер, «не обробляти» — відсіюється). Результат одразу в повідомленні; ~10–30 с. <b>Стовпець A — це кандидати</b> (кого немає в списку), а не підтверджені замовлення: кожного перевір у CRM (замовлення за місяць, статус «Усі») і видали з A тих, у кого замовлень не було.</div>
       <button id="run_check">Перевірити клієнтів у списку</button>
     </div>
 
@@ -280,7 +280,7 @@ btnMail.onclick   = () => runTask(prepareMailing, {value: PREP_URL});
 btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
 btnPeriod.onclick = () => runTask(collectForSalary, {value: PREP_URL});
-btnCheck.onclick  = () => runTask(checkClientsInList, {value: PREP_URL});
+btnCheck.onclick  = () => runTask(checkClientsViaServer, {value: PREP_URL});
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
@@ -543,6 +543,30 @@ async function collectForSalary(){
 const SID_CHECK = "16WeKud_iLOJh43T4VVtqNmHK1WSwcOEorVixXxHmrXA";  // «Замітки»
 const GID_CHECK = 786950991;                                       // лист «Аркуш63»
 const GID_LIST  = 1106078084;                                      // лист-джерело «Клієнти КЦ (партнери)» у PAY_TARGET_SID
+
+// Повна перевірка — на сервері (185): тягне «Бази заявок» із SalesDrive через збережену сесію (лише читання),
+// пише G, звіряє з «Клієнти КЦ», вписує відсутніх у A. Кнопка лише викликає ендпоінт своїм Google-токеном.
+const SD_CHECK_URL = "https://dev.profito.com.ua/sd-check";
+async function checkClientsViaServer(){
+  const report = (m, cls) => { setStatus(m, cls); try { alert(String(m).replace(/<br\s*\/?>/gi,"\n").replace(/<[^>]*>/g,"")); } catch(_){} };
+  setStatus('<span class="spin"></span>Перевірка: сервер тягне список із SalesDrive і звіряє… (до ~30 с)');
+  let r, j;
+  try {
+    r = await fetch(SD_CHECK_URL, { method:"POST", headers:{ "Authorization":"Bearer "+accessToken, "Content-Type":"application/json" }, body:"{}" });
+    j = await r.json().catch(() => null);
+  } catch(e){ report("❌ Не вдалося звʼязатися із сервером перевірки: " + e.message, "err"); return; }
+  if(!r.ok || !j || !j.ok){
+    const msg = (j && (j.error || j.detail)) || ("HTTP " + r.status);
+    report("❌ Перевірка — помилка: " + msg, "err"); return;
+  }
+  const sample = j.missing_sample || [];
+  if(j.missing === 0){
+    report(`✅ Усі клієнти записані в список. Звірено ${j.bases} баз із SalesDrive — усі є в нашому списку (C). Стовпець A очищено.`, "ok");
+  } else {
+    report(`⚠️ Немає в списку: ${j.missing} із ${j.bases}. ${sample.join(", ")}${j.missing > sample.length ? " …" : ""}<br>Усіх вписано у стовпець A «Аркуш63» — це <b>кандидати</b>, а не підтверджені замовлення. Перевір кожного в CRM (замовлення за місяць, статус «Усі») і видали з A тих, у кого замовлень не було.`, "err");
+  }
+}
+
 async function checkClientsInList(){
   const enc = encodeURIComponent;
   const qS = (t, a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
