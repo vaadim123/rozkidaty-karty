@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v87 · «Збір даних для ЗП» лише запускає парсинг; копію+посилання робить Apps Script</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v88 · нова кнопка «Перевірити клієнтів у списку» (C←B, D←G, показує, кого нема в списку)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -132,6 +132,10 @@
         <div><label for="date_to">Дата до</label><input id="date_to" type="date"></div>
       </div>
       <button id="run_period">Збір даних для ЗП</button>
+
+      <div class="lbl">Перевірка: чи всі клієнти записані в список</div>
+      <div class="hint">Працює з фіксованою таблицею «Замітки» (лист «Аркуш63»). <b>Спочатку вручну</b> встав список клієнтів із SalesDrive («Бази заявок») у стовпець <b>G</b> (з клітинки G1). Потім натисни кнопку: вона очистить <b>C</b> і скопіює туди наш список із <b>B</b> (з B4↓), очистить <b>D</b> і скопіює туди список із <b>G</b>, і одразу покаже, кого зі списку SalesDrive <b>немає</b> в нашому списку. SalesDrive кнопка сама відкрити не може — цей крок лишається ручним.</div>
+      <button id="run_check">Перевірити клієнтів у списку</button>
     </div>
 
     <div id="status" class="status"></div>
@@ -172,10 +176,10 @@ const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → грн)
-const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period");
+const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period"), btnCheck = $("run_check");
 const stNamesEl = $("st_names"), stColEl = $("st_col"), stValEl = $("st_val");
 const dateFromEl = $("date_from"), dateToEl = $("date_to");
-const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod];
+const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod, btnCheck];
 
 // Дефолтні дати періоду за датою входу: 1-15 → весь попередній місяць; 16-31 → поточний 1..25
 (function(){
@@ -276,6 +280,7 @@ btnMail.onclick   = () => runTask(prepareMailing, {value: PREP_URL});
 btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
 btnPeriod.onclick = () => runTask(collectForSalary, {value: PREP_URL});
+btnCheck.onclick  = () => runTask(checkClientsInList, {value: PREP_URL});
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
@@ -528,6 +533,60 @@ async function collectForSalary(){
   report(`✅ Збір даних для ЗП готово. Клієнтів перенесено: ${rows.length}. Період ${dFrom}–${dTo}. Парсинг запущено (A2=3). Копію й посилання в Telegram зробить скрипт парсингу (Apps Script) по завершенні.`, "ok");
 
   } catch(e){ report("❌ Збір даних для ЗП — помилка: " + (e && e.message ? e.message : e), "err"); throw e; }
+}
+
+// ── ПЕРЕВІРКА: чи всі клієнти записані в список. Таблиця «Замітки», лист gid=786950991.
+//   C ← наш список (B4↓); D ← список SalesDrive (G1↓, встромляється вручну); E — формула VLOOKUP(D,C).
+//   Крок «SalesDrive → G» браузер зробити не може (чужий авторизований сайт) — лишається ручним.
+const SID_CHECK = "16WeKud_iLOJh43T4VVtqNmHK1WSwcOEorVixXxHmrXA";  // «Замітки»
+const GID_CHECK = 786950991;                                       // лист «Аркуш63»
+async function checkClientsInList(){
+  const enc = encodeURIComponent;
+  const qS = (t, a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
+  const report = (m, cls) => { setStatus(m, cls); try { alert(String(m).replace(/<br\s*\/?>/gi,"\n").replace(/<[^>]*>/g,"")); } catch(_){} };
+  const isErr = s => /^#(N\/A|REF|VALUE|DIV\/0|NAME\?|NULL|NUM|ERROR|GETTING_DATA)/i.test(String(s).trim());
+  const isJunk = s => { const t = String(s).trim(); return t === "" || t === "Бази заявок" || /^=?\{?\+{2,}/.test(t) || isErr(t); };
+  try {
+    setStatus('<span class="spin"></span>Перевірка списку: читаю таблицю…');
+    // 1) назва листа за gid
+    const meta = await apiX(SID_CHECK, "GET", "?fields=sheets.properties(sheetId,title)");
+    const sh = meta.sheets.find(s => s.properties.sheetId === GID_CHECK);
+    if(!sh) throw new Error("Не знайшов лист gid=" + GID_CHECK + " у таблиці «Замітки»");
+    const T = sh.properties.title;
+
+    // 2) читаємо B4:B (наш список) і G1:G (список із SalesDrive)
+    const got = await apiX(SID_CHECK, "GET",
+      `/values:batchGet?ranges=${enc(qS(T,"B4:B"))}&ranges=${enc(qS(T,"G1:G"))}&valueRenderOption=UNFORMATTED_VALUE`);
+    const bRaw = (got.valueRanges[0].values || []).map(r => r[0]);
+    const gRaw = (got.valueRanges[1].values || []).map(r => r[0]);
+    const lastNon = arr => { let L = 0; for(let i=0;i<arr.length;i++){ const v = arr[i]; if(v != null && String(v).trim() !== "") L = i+1; } return L; };
+    const bLen = lastNon(bRaw), gLen = lastNon(gRaw);
+
+    // 3) запобіжники: не чистимо, якщо нема чим заповнювати
+    if(bLen === 0){ report("⚠️ Стовпець B порожній — спочатку заповни наш список у стовпці B (з B4↓). Нічого не змінив.","err"); return; }
+    const gNames = gRaw.slice(0, gLen).filter(v => !isJunk(v)).map(v => String(v).trim());
+    if(gNames.length === 0){ report("⚠️ У стовпці G немає клієнтів — спочатку встав список із SalesDrive у стовпець G (з G1). Нічого не змінив.","err"); return; }
+
+    // 4) C5 ← B4:B (зберігаємо пропуски); D1 ← G1:G — спершу очищаємо C5:C і D1:D
+    setStatus('<span class="spin"></span>Перевірка списку: оновлюю стовпці C і D…');
+    await apiX(SID_CHECK, "POST", "/values:batchClear", {ranges:[qS(T,"C5:C"), qS(T,"D1:D")]});
+    await apiX(SID_CHECK, "POST", "/values:batchUpdate", {valueInputOption:"RAW", data:[
+      {range: qS(T, `C5:C${4 + bLen}`), values: bRaw.slice(0, bLen).map(v => [v == null ? "" : v])},
+      {range: qS(T, `D1:D${gLen}`),     values: gRaw.slice(0, gLen).map(v => [v == null ? "" : v])}
+    ]});
+
+    // 5) порівняння: кого з G (SalesDrive) немає в нашому списку B
+    const ours = new Set(bRaw.slice(0, bLen).filter(v => v != null && String(v).trim() !== "").map(v => String(v).trim().toLowerCase()));
+    const missing = [], seen = new Set();
+    for(const n of gNames){ const k = n.toLowerCase(); if(!ours.has(k) && !seen.has(k)){ missing.push(n); seen.add(k); } }
+
+    if(missing.length === 0){
+      report(`✅ Усі клієнти записані в список. Звірено ${gNames.length} клієнтів із SalesDrive — усі є в нашому списку (C). Стовпці C і D оновлено.`,"ok");
+    } else {
+      const shown = missing.slice(0, 60).join(", ");
+      report(`⚠️ НЕ записані в список (${missing.length} із ${gNames.length}): ${shown}${missing.length > 60 ? " …" : ""}<br>Ці клієнти є в SalesDrive, але їх немає в нашому списку (стовпці C/B). Стовпці C і D оновлено — порівняння також у стовпці E.`,"err");
+    }
+  } catch(e){ report("❌ Перевірка списку — помилка: " + (e && e.message ? e.message : e),"err"); throw e; }
 }
 
 
