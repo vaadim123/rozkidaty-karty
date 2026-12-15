@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v91 · перевірка клієнтів: кнопка «Очистити G» перед вставкою + фільтр службового сміття (тести/футер/«не обробляти»); A — кандидати</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v92 · «Очистити G» тепер чистить увесь блок SalesDrive G:N (не лише стовпець G)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -624,8 +624,10 @@ async function clearGColumn(){
     const sh = meta.sheets.find(s => s.properties.sheetId === GID_CHECK);
     if(!sh) throw new Error("Не знайшов лист gid=" + GID_CHECK + " у таблиці «Замітки»");
     const T = sh.properties.title;
-    await apiX(SID_CHECK, "POST", "/values:batchClear", {ranges:[qS(T,"G1:G"), qS(T,"D1:D"), qS(T,"A1:A")]});
-    report("✅ Стовпці G, D, A очищено. Тепер встав свіжий список SalesDrive у стовпець G (з G1) і натисни «Перевірити клієнтів у списку».","ok");
+    // SalesDrive вставляється цілим блоком G:L (Бази заявок, Заявки, Завдання, Контакти, Пошта, Дзвінки) —
+    // чистимо з запасом G:N, а також D і A.
+    await apiX(SID_CHECK, "POST", "/values:batchClear", {ranges:[qS(T,"G1:N"), qS(T,"D1:D"), qS(T,"A1:A")]});
+    report("✅ Блок G:N (увесь список SalesDrive), а також D і A очищено. Тепер встав свіжий список SalesDrive у стовпець G (з G1) і натисни «Перевірити клієнтів у списку».","ok");
   } catch(e){ report("❌ Очистити G — помилка: " + (e && e.message ? e.message : e),"err"); throw e; }
 }
 
