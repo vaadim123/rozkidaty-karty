@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v90 · перевірка клієнтів тепер ще й вписує всіх відсутніх у стовпець A «Аркуш63» (далі ручна звірка в CRM)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v91 · перевірка клієнтів: кнопка «Очистити G» перед вставкою + фільтр службового сміття (тести/футер/«не обробляти»); A — кандидати</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -134,7 +134,8 @@
       <button id="run_period">Збір даних для ЗП</button>
 
       <div class="lbl">Перевірка: чи всі клієнти записані в список</div>
-      <div class="hint"><b>Крок 1 (авто):</b> очищає стовпець <b>C</b> листа «Аркуш63» («Замітки») і копіює туди наш список — зі стовпця <b>B</b> (з B4↓) листа «Клієнти КЦ (партнери)» головної таблиці. <b>Крок 2 (вручну):</b> спочатку встав список клієнтів із SalesDrive («Бази заявок») у стовпець <b>G</b> «Заміток» (з G1) — браузер сам SalesDrive відкрити не може. <b>Крок 3 (авто):</b> очищає <b>D</b> і копіює туди список із <b>G</b>, порівнює (також у стовпці E) і <b>вписує всіх відсутніх у стовпець A</b>. <b>Крок 4 (вручну):</b> кожного з A перевір у CRM (замовлення за місяць, статус «Усі») і видали з A тих, у кого замовлень не було — CRM застосунок відкрити не може.</div>
+      <div class="hint"><b>Порядок:</b> 1) натисни <b>«Очистити G»</b>; 2) встав свіжий список клієнтів із SalesDrive («Бази заявок») у стовпець <b>G</b> листа «Аркуш63» (з G1) — браузер сам SalesDrive відкрити не може; 3) натисни <b>«Перевірити»</b>. Перевірка: <b>C</b> ← наш список (лист «Клієнти КЦ (партнери)» головної таблиці, B4↓), <b>D</b> ← G, і вписує відсутніх у стовпець <b>A</b>. Службове сміття (тести, футер SalesDrive, позначки «не обробляти/не телефонуємо») відсіюється. <b>Стовпець A — це кандидати</b> (кого немає в списку), а не підтверджені замовлення: кожного перевір у CRM (замовлення за місяць, статус «Усі») і видали з A тих, у кого замовлень не було.</div>
+      <button id="run_clearg">Очистити G (перед вставкою)</button>
       <button id="run_check">Перевірити клієнтів у списку</button>
     </div>
 
@@ -176,10 +177,10 @@ const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → грн)
-const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period"), btnCheck = $("run_check");
+const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period"), btnCheck = $("run_check"), btnClearG = $("run_clearg");
 const stNamesEl = $("st_names"), stColEl = $("st_col"), stValEl = $("st_val");
 const dateFromEl = $("date_from"), dateToEl = $("date_to");
-const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod, btnCheck];
+const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod, btnCheck, btnClearG];
 
 // Дефолтні дати періоду за датою входу: 1-15 → весь попередній місяць; 16-31 → поточний 1..25
 (function(){
@@ -281,6 +282,7 @@ btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
 btnPeriod.onclick = () => runTask(collectForSalary, {value: PREP_URL});
 btnCheck.onclick  = () => runTask(checkClientsInList, {value: PREP_URL});
+btnClearG.onclick = () => runTask(clearGColumn, {value: PREP_URL});
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
@@ -549,6 +551,15 @@ async function checkClientsInList(){
   const report = (m, cls) => { setStatus(m, cls); try { alert(String(m).replace(/<br\s*\/?>/gi,"\n").replace(/<[^>]*>/g,"")); } catch(_){} };
   const isErr = s => /^#(N\/A|REF|VALUE|DIV\/0|NAME\?|NULL|NUM|ERROR|GETTING_DATA)/i.test(String(s).trim());
   const isJunk = s => { const t = String(s).trim(); return t === "" || t === "Бази заявок" || /^=?\{?\+{2,}/.test(t) || isErr(t); };
+  // службове сміття зі сторінки SalesDrive (не клієнти): тести, футер, позначки «не обробляти/не телефонуємо»
+  const isService = s => {
+    const t = String(s).trim();
+    return /не\s*обробл|не\s*телефон/i.test(t)              // «(Не обробляти)», «(Не обробляємо)», «(Ми не телефонуємо)»
+        || /^тест|^тете/i.test(t)                            // тестові бази
+        || /вакансі|стажуванн|архівован|підтримк/i.test(t)   // футер: Вакансії, Стажування, Архівовані бази, Підтримка
+        || /salesdrive|©/i.test(t)                           // «SalesDrive © 2026»
+        || /\(0\d{2}\)\s*\d|\d{3}-\d{2}-\d{2}/.test(t);       // телефон підтримки
+  };
   try {
     setStatus('<span class="spin"></span>Перевірка списку: читаю таблиці…');
     // назва листа «Аркуш63» (за gid) у «Замітках»
@@ -574,7 +585,7 @@ async function checkClientsInList(){
 
     // запобіжники: не чистимо, якщо нема чим заповнювати
     if(bLen === 0){ report(`⚠️ Лист-джерело «${LT}» (стовпець B з B4) порожній — нема що копіювати в C. Нічого не змінив.`,"err"); return; }
-    const gNames = gRaw.slice(0, gLen).filter(v => !isJunk(v)).map(v => String(v).trim());
+    const gNames = gRaw.slice(0, gLen).filter(v => !isJunk(v) && !isService(v)).map(v => String(v).trim());
     if(gNames.length === 0){ report("⚠️ У стовпці G «Заміток» немає клієнтів — спочатку встав список із SalesDrive у стовпець G (з G1). Нічого не змінив.","err"); return; }
 
     // порівняння: кого з G (SalesDrive) немає в нашому списку (джерело B / стовпець C)
@@ -594,12 +605,28 @@ async function checkClientsInList(){
     await apiX(SID_CHECK, "POST", "/values:batchUpdate", {valueInputOption:"RAW", data: upd});
 
     if(missing.length === 0){
-      report(`✅ Усі клієнти записані в список. Звірено ${gNames.length} клієнтів із SalesDrive — усі є в нашому списку (C). Стовпці C і D оновлено, стовпець A очищено.`,"ok");
+      report(`✅ Усі клієнти записані в список. Звірено ${gNames.length} клієнтів із SalesDrive (сміття відсіяно) — усі є в нашому списку (C). Стовпці C і D оновлено, стовпець A очищено.`,"ok");
     } else {
       const shown = missing.slice(0, 60).join(", ");
-      report(`⚠️ НЕ записані в список (${missing.length} із ${gNames.length}): ${shown}${missing.length > 60 ? " …" : ""}<br>Усіх ${missing.length} вписав у стовпець A «Аркуш63». Далі перевір кожного в CRM (замовлення за останній місяць, статус «Усі») і видали з A тих, у кого замовлень не було — лишаться ті, кого немає в списку, а замовлення були.`,"err");
+      report(`⚠️ Немає в списку: ${missing.length} із ${gNames.length} (службове сміття вже відсіяно). ${shown}${missing.length > 60 ? " …" : ""}<br>Усіх ${missing.length} вписав у стовпець A «Аркуш63» — це <b>кандидати</b>, а не підтверджені замовлення. Перевір кожного в CRM (замовлення за останній місяць, статус «Усі») і видали з A тих, у кого замовлень не було.`,"err");
     }
   } catch(e){ report("❌ Перевірка списку — помилка: " + (e && e.message ? e.message : e),"err"); throw e; }
+}
+
+// Очистити стовпець G (і D, A) «Аркуш63» ПЕРЕД вставкою свіжого списку SalesDrive —
+// щоб у звірку не потрапляли старі рядки з попередньої вставки.
+async function clearGColumn(){
+  const qS = (t, a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
+  const report = (m, cls) => { setStatus(m, cls); try { alert(String(m).replace(/<[^>]*>/g,"")); } catch(_){} };
+  try {
+    setStatus('<span class="spin"></span>Очищаю стовпці G, D, A…');
+    const meta = await apiX(SID_CHECK, "GET", "?fields=sheets.properties(sheetId,title)");
+    const sh = meta.sheets.find(s => s.properties.sheetId === GID_CHECK);
+    if(!sh) throw new Error("Не знайшов лист gid=" + GID_CHECK + " у таблиці «Замітки»");
+    const T = sh.properties.title;
+    await apiX(SID_CHECK, "POST", "/values:batchClear", {ranges:[qS(T,"G1:G"), qS(T,"D1:D"), qS(T,"A1:A")]});
+    report("✅ Стовпці G, D, A очищено. Тепер встав свіжий список SalesDrive у стовпець G (з G1) і натисни «Перевірити клієнтів у списку».","ok");
+  } catch(e){ report("❌ Очистити G — помилка: " + (e && e.message ? e.message : e),"err"); throw e; }
 }
 
 
