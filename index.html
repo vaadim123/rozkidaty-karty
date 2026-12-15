@@ -81,7 +81,7 @@
 <body>
   <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v95 · перевірка клієнтів у 3 дії: «Очистити G» (прибрати старі дані) → вставити свіжий список → «Перевірити»</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v96 · перевірка клієнтів — одна кнопка: звіряє і наприкінці очищає G:N, щоб наступна вставка йшла в порожні рядки</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -134,9 +134,8 @@
       <button id="run_period">Збір даних для ЗП</button>
 
       <div class="lbl">Перевірка: чи всі клієнти записані в список</div>
-      <div class="hint"><b>Порядок (3 дії):</b> 1) натисни <b>«Очистити G»</b> — прибере старі дані (G:N, а також D і A); 2) встав свіжий список клієнтів із SalesDrive («Бази заявок») у чистий стовпець <b>G</b> (з G1) — браузер сам SalesDrive відкрити не може; 3) натисни <b>«Перевірити»</b>. «Перевірити»: <b>C</b> ← наш список (лист «Клієнти КЦ (партнери)», B4↓), копіює <b>G → D</b>, формула <b>E</b> звіряє, відсутніх вписує у стовпець <b>A</b>. (Чому окремо: твоя ручна вставка стоїть між очищенням і звіркою, тож одна кнопка не охопить обидва кроки.) Службове сміття (тести, футер, «не обробляти/не телефонуємо») відсіюється. <b>Стовпець A — кандидати</b> (кого немає в списку), а не підтверджені замовлення: кожного перевір у CRM (замовлення за місяць, статус «Усі») і видали з A тих, у кого замовлень не було.</div>
-      <button id="run_clearg">1. Очистити G (перед вставкою)</button>
-      <button id="run_check">2. Перевірити клієнтів у списку</button>
+      <div class="hint"><b>Одна кнопка.</b> Порядок: 1) встав свіжий список клієнтів із SalesDrive («Бази заявок») у стовпець <b>G</b> листа «Аркуш63» (з G1) — браузер сам SalesDrive відкрити не може; 2) натисни <b>«Перевірити»</b>. Кнопка по кроках: очищає старі дані (D, A), <b>C</b> ← наш список (лист «Клієнти КЦ (партнери)», B4↓), копіює <b>G → D</b>, формула <b>E</b> звіряє, відсутніх вписує у стовпець <b>A</b>, і <b>наприкінці очищає блок G:N</b> — щоб НАСТУПНОГО разу вставка йшла в порожні рядки (дані для звірки вже збережені в D). Службове сміття (тести, футер, «не обробляти/не телефонуємо») відсіюється. <b>Стовпець A — кандидати</b> (кого немає в списку), а не підтверджені замовлення: кожного перевір у CRM (замовлення за місяць, статус «Усі») і видали з A тих, у кого замовлень не було.</div>
+      <button id="run_check">Перевірити клієнтів у списку</button>
     </div>
 
     <div id="status" class="status"></div>
@@ -177,10 +176,10 @@ const $ = id => document.getElementById(id);
 const clientEl = $("client"), urlEl = $("url"), urlExportEl = $("url_export"), status = $("status");
 const urlPrelimEl = $("url_prelim"), dateEl = $("pay_date");  // адреса (попередній розподіл) + дата (застосуємо пізніше)
 const rateCryptoEl = $("rate_crypto");  // курс крипти (USDT → грн)
-const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period"), btnCheck = $("run_check"), btnClearG = $("run_clearg");
+const btnPrep = $("run_prep"), btnExport = $("run_export"), btnDist = $("run_dist"), btnMail = $("run_mail"), btnMail2 = $("run_mail2"), btnStatus = $("run_status"), btnPeriod = $("run_period"), btnCheck = $("run_check");
 const stNamesEl = $("st_names"), stColEl = $("st_col"), stValEl = $("st_val");
 const dateFromEl = $("date_from"), dateToEl = $("date_to");
-const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod, btnCheck, btnClearG];
+const allBtns = [btnPrep, btnExport, btnDist, btnMail, btnMail2, btnStatus, btnPeriod, btnCheck];
 
 // Дефолтні дати періоду за датою входу: 1-15 → весь попередній місяць; 16-31 → поточний 1..25
 (function(){
@@ -282,7 +281,6 @@ btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
 btnPeriod.onclick = () => runTask(collectForSalary, {value: PREP_URL});
 btnCheck.onclick  = () => runTask(checkClientsInList, {value: PREP_URL});
-btnClearG.onclick = () => runTask(clearGColumn, {value: PREP_URL});
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
@@ -604,29 +602,17 @@ async function checkClientsInList(){
     if(missing.length) upd.push({range: qS(T, `A1:A${missing.length}`), values: missing.map(n => [n])});
     await apiX(SID_CHECK, "POST", "/values:batchUpdate", {valueInputOption:"RAW", data: upd});
 
+    // наприкінці очищаємо блок SalesDrive G:N (дані вже в D) — щоб НАСТУПНОГО разу
+    // твоя вставка йшла в порожні рядки й не змішувалася зі старими.
+    await apiX(SID_CHECK, "POST", "/values:batchClear", {ranges:[qS(T,"G1:N")]});
+
     if(missing.length === 0){
-      report(`✅ Усі клієнти записані в список. Звірено ${gNames.length} клієнтів із SalesDrive (сміття відсіяно) — усі є в нашому списку (C). Стовпці C і D оновлено, A очищено. Список SalesDrive лишається в G.`,"ok");
+      report(`✅ Усі клієнти записані в список. Звірено ${gNames.length} клієнтів із SalesDrive (сміття відсіяно) — усі є в нашому списку (C). Дані звірки збережено в D; блок G:N очищено для наступної вставки.`,"ok");
     } else {
       const shown = missing.slice(0, 60).join(", ");
-      report(`⚠️ Немає в списку: ${missing.length} із ${gNames.length} (службове сміття вже відсіяно). ${shown}${missing.length > 60 ? " …" : ""}<br>Усіх ${missing.length} вписав у стовпець A «Аркуш63» — це <b>кандидати</b>, а не підтверджені замовлення. Перевір кожного в CRM (замовлення за останній місяць, статус «Усі») і видали з A тих, у кого замовлень не було.`,"err");
+      report(`⚠️ Немає в списку: ${missing.length} із ${gNames.length} (службове сміття вже відсіяно). ${shown}${missing.length > 60 ? " …" : ""}<br>Усіх ${missing.length} вписав у стовпець A «Аркуш63» — це <b>кандидати</b>, а не підтверджені замовлення. Перевір кожного в CRM (замовлення за останній місяць, статус «Усі») і видали з A тих, у кого замовлень не було. (Дані звірки — у D; блок G:N очищено для наступної вставки.)`,"err");
     }
   } catch(e){ report("❌ Перевірка списку — помилка: " + (e && e.message ? e.message : e),"err"); throw e; }
-}
-
-// КРОК 1 перевірки: очистити блок SalesDrive G:N (і D, A) ПЕРЕД ручною вставкою свіжого списку —
-// щоб прибрати старі дані. Окремо, бо твоя вставка стоїть між очищенням і звіркою.
-async function clearGColumn(){
-  const qS = (t, a) => "'" + String(t).replace(/'/g,"''") + "'!" + a;
-  const report = (m, cls) => { setStatus(m, cls); try { alert(String(m).replace(/<[^>]*>/g,"")); } catch(_){} };
-  try {
-    setStatus('<span class="spin"></span>Очищаю блок SalesDrive (G:N), а також D і A…');
-    const meta = await apiX(SID_CHECK, "GET", "?fields=sheets.properties(sheetId,title)");
-    const sh = meta.sheets.find(s => s.properties.sheetId === GID_CHECK);
-    if(!sh) throw new Error("Не знайшов лист gid=" + GID_CHECK + " у таблиці «Замітки»");
-    const T = sh.properties.title;
-    await apiX(SID_CHECK, "POST", "/values:batchClear", {ranges:[qS(T,"G1:N"), qS(T,"D1:D"), qS(T,"A1:A")]});
-    report("✅ Старі дані прибрано (G:N, D, A очищено). Тепер встав свіжий список SalesDrive у стовпець G (з G1) і натисни «2. Перевірити клієнтів у списку».","ok");
-  } catch(e){ report("❌ Очистити G — помилка: " + (e && e.message ? e.message : e),"err"); throw e; }
 }
 
 async function exportPayments(){
