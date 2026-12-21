@@ -71,21 +71,22 @@
   textarea:focus{outline:none; border-color:var(--accent)}
   .row2{display:flex; gap:10px}
   .row2>div{flex:1}
-  #openApp{position:fixed; top:14px; right:14px; z-index:50; width:46px; height:46px; border-radius:50%;
-    display:flex; align-items:center; justify-content:center; text-decoration:none; font-size:22px; line-height:1;
-    background:var(--accent); color:#04201d; box-shadow:0 2px 12px #0007; transition:transform .12s, filter .12s}
-  #openApp:hover{filter:brightness(1.08); transform:scale(1.06)}
-  #openApp:active{transform:scale(.96)}
 </style>
 </head>
 <body>
-  <a id="openApp" href="#" title="Відкрити таблиці: «Бот для зп» (Data) + «Клієнти КЦ»" aria-label="Відкрити таблиці">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v101 · «↗» відкриває обидві таблиці надійно (клік по посиланнях, не window.open)</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v102 · вгорі дві кнопки-посилання: «Бот для зп» і «Клієнти КЦ» (тиснеш потрібну)</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
        менеджерах (усі дрібні оплачені повністю). Шашенко/Шульга — 1 карта; Шульга — монобанк.</p>
+
+    <div style="display:flex;gap:10px;margin:0 0 4px">
+      <a href="https://docs.google.com/spreadsheets/d/15oH9TaLn2WBwhYwB-HPIRyWLGrpmTcf3WIoA51dSo0Y/edit?gid=0#gid=0" target="_blank" rel="noopener"
+         style="flex:1;text-align:center;text-decoration:none;background:var(--accent);color:#04201d;font-weight:700;font-size:15px;border-radius:12px;padding:14px">📄 Бот для зп (Data)</a>
+      <a href="https://docs.google.com/spreadsheets/d/1WER4lgVgsS4r-KuTiaai0EOJalc-WZbeYl4EoK0yi0M/edit?gid=1106078084#gid=1106078084" target="_blank" rel="noopener"
+         style="flex:1;text-align:center;text-decoration:none;background:var(--accent);color:#04201d;font-weight:700;font-size:15px;border-radius:12px;padding:14px">📄 Клієнти КЦ</a>
+    </div>
 
     <label for="client">Google OAuth Client ID</label>
     <input id="client" placeholder="1234567890-xxxx.apps.googleusercontent.com">
@@ -280,21 +281,6 @@ btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
 btnPeriod.onclick = () => runTask(collectForSalary, {value: PREP_URL});
 btnCheck.onclick  = () => runTask(checkClientsViaServer, {value: PREP_URL});
-
-// Кругла «↗» — відкриває дві таблиці в нових вкладках: «Бот для зп» (Data) + «Клієнти КЦ».
-// Через клік по тимчасових <a target="_blank"> (а не window.open) — так браузер пускає обидві вкладки.
-$("openApp").onclick = (e) => {
-  e.preventDefault();
-  const urls = [
-    "https://docs.google.com/spreadsheets/d/15oH9TaLn2WBwhYwB-HPIRyWLGrpmTcf3WIoA51dSo0Y/edit?gid=0#gid=0",
-    "https://docs.google.com/spreadsheets/d/1WER4lgVgsS4r-KuTiaai0EOJalc-WZbeYl4EoK0yi0M/edit?gid=1106078084#gid=1106078084"
-  ];
-  urls.forEach(u => {
-    const a = document.createElement("a");
-    a.href = u; a.target = "_blank"; a.rel = "noopener";
-    document.body.appendChild(a); a.click(); a.remove();
-  });
-};
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
