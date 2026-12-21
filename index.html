@@ -79,9 +79,9 @@
 </style>
 </head>
 <body>
-  <a id="openApp" href="https://vaadim123.github.io/rozkidaty-karty/" target="_blank" rel="noopener" title="Відкрити застосунок у браузері" aria-label="Відкрити у браузері">↗</a>
+  <a id="openApp" href="#" title="Відкрити таблиці: «Бот для зп» (Data) + «Клієнти КЦ»" aria-label="Відкрити таблиці">↗</a>
   <main class="card">
-    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v99 · «Підготовка» питає підтвердження й робить копію листа Data; «Дата виставлення рахунку»; адреса попереднього розподілу не зберігається</span></h1>
+    <h1>Поділ сум по картах <span style="font-size:13px;color:var(--accent);font-weight:600">v100 · кнопка «↗» відкриває дві таблиці (Бот для зп + Клієнти КЦ); «Підготовка» питає підтвердження й робить копію Data</span></h1>
     <p class="sub">Розкидає суми партнерів по картах зарплат у Google&nbsp;Таблиці.
        Кожен партнер на мінімум карт. <b>Надлишок</b> грошей сідає на кількох найбільших
        партнерах; якщо грошей бракує — <b>недоплата</b> сідає на кількох найбільших
@@ -280,6 +280,13 @@ btnMail2.onclick  = () => runTask(prepareMailingStop, {value: PREP_URL});
 btnStatus.onclick = () => runTask(setStatusByNames, {value: PREP_URL});
 btnPeriod.onclick = () => runTask(collectForSalary, {value: PREP_URL});
 btnCheck.onclick  = () => runTask(checkClientsViaServer, {value: PREP_URL});
+
+// Кругла «↗» — відкриває дві таблиці в нових вкладках: «Бот для зп» (Data) + «Клієнти КЦ».
+$("openApp").onclick = (e) => {
+  e.preventDefault();
+  window.open("https://docs.google.com/spreadsheets/d/15oH9TaLn2WBwhYwB-HPIRyWLGrpmTcf3WIoA51dSo0Y/edit?gid=0#gid=0", "_blank", "noopener");
+  window.open("https://docs.google.com/spreadsheets/d/1WER4lgVgsS4r-KuTiaai0EOJalc-WZbeYl4EoK0yi0M/edit?gid=1106078084#gid=1106078084", "_blank", "noopener");
+};
 
 // КРОК 1 — ВИНЕСТИ ОПЛАТИ.
 //   З таблиці-ДЖЕРЕЛА (посилання з поля кроку 1, лист за gid або перший):
